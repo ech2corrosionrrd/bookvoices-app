@@ -28,7 +28,7 @@
 - Фон, віджет, таймер сну, черга «далі», закладки й нотатки
 - Android Auto (дерево, resume, голосовий пошук)
 - 7 мов інтерфейсу, теми Ніч / Папір / OLED
-- Pro (6 функцій): Skip Silence, Volume Boost, EQ + pitch, автозакладка BT, персонажі, повтор фрагмента A–B (у FOSS-збірці з `-Pfoss=true` відкриті без Play Billing)
+- Pro (7 функцій): Skip Silence, Volume Boost, EQ + pitch, автозакладка BT, персонажі, повтор фрагмента A–B, автоглави за паузами (у FOSS-збірці з `-Pfoss=true` відкриті без Play Billing)
 
 Деталі для користувача й збірки: [`docs/`](docs/), [`BUILD.md`](BUILD.md),
 [`ROADMAP.md`](ROADMAP.md).
