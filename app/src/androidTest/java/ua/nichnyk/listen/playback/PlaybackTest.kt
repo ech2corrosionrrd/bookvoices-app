@@ -250,6 +250,49 @@ class PlaybackTest {
         Unit
     }
 
+    /**
+     * Вирівнювач гучності стоїть у тому самому DefaultAudioSink, що й моно, і чіпає
+     * кожен буфер. Звучання емулятор не оцінить, тож перевіряємо, що конвеєр живий:
+     * позиція рухається з увімкненим і вимкненим вирівнюванням, а перемикання
+     * посеред відтворення не зупиняє потік.
+     */
+    @Test
+    fun playsStereoWithLevelerOnAndOff() = runBlocking {
+        val stereo = TestAudio.writeWav(
+            File(app.cacheDir, "playback-test/leveler.wav"),
+            seconds = 30,
+            channels = 2,
+        )
+        val stereoId = insertBook(stereo.toUri().toString())
+        val wasLevel = container.prefs.settings.first().levelVolume
+        try {
+            container.prefs.setLevelVolume(true)
+            player.play(container.db.library().getBook(stereoId)!!)
+            assertTrue("стерео не заграло з вирівнюванням", await { it.isPlaying })
+
+            val beforeToggle = player.state.value.positionMs
+            assertTrue("позиція стоїть із вирівнюванням", await { it.positionMs > beforeToggle + 500 })
+
+            container.prefs.setLevelVolume(false)
+            val afterOff = player.state.value.positionMs
+            assertTrue("позиція стала після вимикання", await { it.positionMs > afterOff + 500 })
+            assertTrue("відтворення урвалося на вимиканні", player.state.value.isPlaying)
+
+            container.prefs.setLevelVolume(true)
+            val afterOn = player.state.value.positionMs
+            assertTrue("позиція стала після вмикання", await { it.positionMs > afterOn + 500 })
+            assertTrue("відтворення урвалося на вмиканні", player.state.value.isPlaying)
+
+            player.pause()
+        } finally {
+            container.prefs.setLevelVolume(wasLevel)
+            runCatching { player.clearIfCurrent(stereoId) }
+            container.db.library().deleteBook(stereoId)
+            stereo.delete()
+        }
+        Unit
+    }
+
     @Test
     fun deletingCurrentBookStopsPlayback() = runBlocking {
         player.play(book())

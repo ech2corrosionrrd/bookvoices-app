@@ -66,6 +66,9 @@
     <string name="go_to_time_range">De 0:00 a %1$s</string>
     <string name="go_to_time_invalid">Digite o tempo como h:mm:ss, até %1$s</string>
     <string name="go_to_time_go">Ir</string>
+    <string name="book_started_on">Iniciado em %1$s</string>
+    <string name="book_finished_on">Concluído em %1$s</string>
+    <string name="book_listened_for">Ouvido por %1$s</string>
     <string name="book_progress">Livro: %d%%</string>
     <string name="book_progress_chapter">Capítulo %1$d de %2$d · Livro %3$d%%</string>
     <string name="book_time_left">Faltam %1$s a %2$s</string>
@@ -383,6 +386,8 @@
     <string name="smart_rewind_desc">Voltar automaticamente de 5 a 30 s depois de pausas longas</string>
     <string name="mono_audio">Áudio mono</string>
     <string name="mono_audio_desc">Converter o estéreo em mono para ouvir com um fone só</string>
+    <string name="level_volume">Nivelar volume</string>
+    <string name="level_volume_desc">Equilibra o volume entre capítulos e livros</string>
     <string name="headset_actions_summary">2×: %1$s · 3×: %2$s</string>
     <string name="headset_actions">Ações do fone</string>
     <string name="headset_actions_desc">Enquanto as duas ações forem “nada”, o botão funciona como sempre e a pausa responde na hora. Qualquer outra escolha faz ele esperar cerca de um terço de segundo por um segundo toque</string>
@@ -509,4 +514,22 @@
     <string name="ab_repeat_waiting_b">A: %s → toque para B</string>
     <string name="ab_repeat_active">A–B: %1$s – %2$s</string>
     <string name="pro_benefit_ab_repeat">Repetição de trecho A–B</string>
+    <string name="pro_benefit_auto_chapters">Capítulos automáticos por pausas</string>
+
+    <!-- Автоглави за паузами (Pro) -->
+    <string name="auto_chapters_button">Capítulos automáticos 💎</string>
+    <string name="auto_chapters_title">Capítulos automáticos por pausas</string>
+    <string name="auto_chapters_desc">Encontra pausas longas na narração e divide o livro em capítulos nesses pontos. O progresso e os marcadores acompanham, e você pode restaurar os capítulos originais quando quiser.</string>
+    <string name="auto_chapters_analyzing">Analisando o áudio… %1$d%%. Mantenha esta tela aberta.</string>
+    <string name="auto_chapters_min_pause">Pausa mínima</string>
+    <string name="auto_chapters_min_chapter">Menor capítulo</string>
+    <string name="auto_chapters_result">Capítulos: %1$d · de %2$s a %3$s</string>
+    <string name="auto_chapters_none">Nenhuma pausa longa o bastante foi encontrada. Tente uma pausa ou um capítulo mais curtos.</string>
+    <string name="auto_chapters_apply">Dividir em capítulos</string>
+    <string name="auto_chapters_reset">Restaurar capítulos originais</string>
+    <string name="auto_chapters_done">Livro dividido em %1$d capítulos</string>
+    <string name="auto_chapters_reset_done">Capítulos originais restaurados</string>
+    <string name="auto_chapters_failed">Não foi possível analisar o áudio</string>
+    <string name="auto_chapters_sec">%1$s s</string>
+    <string name="auto_chapters_min">%1$d min</string>
 </resources>

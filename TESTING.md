@@ -277,7 +277,7 @@ Android Auto залежать від версії застосунку — шу�
    **Tools → SDK Manager → вкладка SDK Tools → галочка «Android Auto Desktop Head
    Unit Emulator» → Apply**.
 2. Перевірте, що файл існує:
-   `C:\Users\Home\AppData\Local\Android\Sdk\extras\google\auto\desktop-head-unit.exe`.
+   `C:\Users\99966\AppData\Local\Android\Sdk\extras\google\auto\desktop-head-unit.exe`.
 
 ### Підготувати телефон (справжній — надійніше за емулятор)
 

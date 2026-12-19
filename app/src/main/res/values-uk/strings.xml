@@ -66,6 +66,9 @@
     <string name="go_to_time_range">Від 0:00 до %1$s</string>
     <string name="go_to_time_invalid">Введіть час як г:хх:сс, не більше %1$s</string>
     <string name="go_to_time_go">Перейти</string>
+    <string name="book_started_on">Почато %1$s</string>
+    <string name="book_finished_on">Дослухано %1$s</string>
+    <string name="book_listened_for">Слухали %1$s</string>
     <string name="book_progress">Книга: %d%%</string>
     <string name="book_progress_chapter">Розділ %1$d з %2$d · Книга %3$d%%</string>
     <string name="book_time_left">Залишилось %1$s при %2$s</string>
@@ -392,6 +395,8 @@
     <string name="smart_rewind_desc">Автоматично відмотувати назад на 5–30 с після тривалої паузи</string>
     <string name="mono_audio">Моно-аудіо</string>
     <string name="mono_audio_desc">Зведення стерео в один канал для слухання одним навушником</string>
+    <string name="level_volume">Вирівнювати гучність</string>
+    <string name="level_volume_desc">Вирівнює гучність між розділами й книгами</string>
     <string name="headset_actions_summary">2×: %1$s · 3×: %2$s</string>
     <string name="headset_actions">Кнопки гарнітури</string>
     <string name="headset_actions_desc">Доки обидві дії — «нічого», кнопка працює як завжди й пауза спрацьовує миттєво. Будь-який інший вибір змушує чекати другого натискання близько третини секунди</string>
@@ -520,4 +525,22 @@
     <string name="ab_repeat_waiting_b">A: %s → торкніться для B</string>
     <string name="ab_repeat_active">A–B: %1$s – %2$s</string>
     <string name="pro_benefit_ab_repeat">Повтор фрагмента A–B</string>
+    <string name="pro_benefit_auto_chapters">Автоглави за паузами</string>
+
+    <!-- Автоглави за паузами (Pro) -->
+    <string name="auto_chapters_button">Автоглави 💎</string>
+    <string name="auto_chapters_title">Автоглави за паузами</string>
+    <string name="auto_chapters_desc">Знаходить довгі паузи в начитці й розрізає на них книгу на глави. Прогрес і закладки переносяться, а початкові глави можна повернути будь-коли.</string>
+    <string name="auto_chapters_analyzing">Аналіз звуку… %1$d%%. Не закривайте цей екран.</string>
+    <string name="auto_chapters_min_pause">Найкоротша пауза</string>
+    <string name="auto_chapters_min_chapter">Найкоротша глава</string>
+    <string name="auto_chapters_result">Глав: %1$d · від %2$s до %3$s</string>
+    <string name="auto_chapters_none">Достатньо довгих пауз не знайдено. Спробуйте коротшу паузу або коротшу главу.</string>
+    <string name="auto_chapters_apply">Розділити на глави</string>
+    <string name="auto_chapters_reset">Повернути початкові глави</string>
+    <string name="auto_chapters_done">Книгу розділено на %1$d глав</string>
+    <string name="auto_chapters_reset_done">Початкові глави повернуто</string>
+    <string name="auto_chapters_failed">Не вдалося проаналізувати звук</string>
+    <string name="auto_chapters_sec">%1$s с</string>
+    <string name="auto_chapters_min">%1$d хв</string>
 </resources>

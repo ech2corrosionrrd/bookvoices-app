@@ -83,6 +83,7 @@ data class UserSettings(
     /** Висота тону, 0.8..1.2. Швидкість окремо: вона ще й пише в книгу. */
     val pitch: Float = 1f,
     val monoAudio: Boolean = false,
+    val levelVolume: Boolean = false,
     val volumeBoost: Boolean = false,
     val smartRewind: Boolean = true,
     val sortOrder: BookSortOrder = BookSortOrder.LastPlayed,
@@ -218,6 +219,7 @@ class UserPrefs(context: Context, private val secrets: SecretStore) {
             voicePreset = if (pro) preset else VoicePreset.OFF,
             pitch = if (pro) (p[PITCH] ?: 1f).coerceIn(0.8f, 1.2f) else 1f,
             monoAudio = p[MONO_AUDIO] ?: false,
+            levelVolume = p[LEVEL_VOLUME] ?: false,
             volumeBoost = pro && (p[VOLUME_BOOST] ?: false),
             smartRewind = p[SMART_REWIND] ?: true,
             sortOrder = sort,
@@ -290,6 +292,7 @@ class UserPrefs(context: Context, private val secrets: SecretStore) {
     }
     suspend fun setPitch(value: Float) { store.edit { it[PITCH] = value.coerceIn(0.8f, 1.2f) } }
     suspend fun setMonoAudio(value: Boolean) { store.edit { it[MONO_AUDIO] = value } }
+    suspend fun setLevelVolume(value: Boolean) { store.edit { it[LEVEL_VOLUME] = value } }
     suspend fun setVolumeBoost(value: Boolean) { store.edit { it[VOLUME_BOOST] = value } }
     suspend fun setSmartRewind(value: Boolean) { store.edit { it[SMART_REWIND] = value } }
     suspend fun setDebugPro(value: Boolean) { store.edit { it[DEBUG_PRO] = value } }
@@ -440,6 +443,7 @@ class UserPrefs(context: Context, private val secrets: SecretStore) {
         private val VOICE_PRESET = stringPreferencesKey("voice_preset")
         private val PITCH = floatPreferencesKey("voice_pitch")
         private val MONO_AUDIO = booleanPreferencesKey("mono_audio")
+        private val LEVEL_VOLUME = booleanPreferencesKey("level_volume")
         private val VOLUME_BOOST = booleanPreferencesKey("volume_boost")
         private val SMART_REWIND = booleanPreferencesKey("smart_rewind")
 

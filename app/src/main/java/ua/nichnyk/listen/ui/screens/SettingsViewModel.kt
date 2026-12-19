@@ -86,6 +86,7 @@ class SettingsViewModel(
     fun voicePreset(preset: VoicePreset) =
         settingWrite("voicePreset") { prefs.setVoicePreset(preset) }
     fun monoAudio(value: Boolean) = settingWrite("monoAudio") { prefs.setMonoAudio(value) }
+    fun levelVolume(value: Boolean) = settingWrite("levelVolume") { prefs.setLevelVolume(value) }
     fun volumeBoost(value: Boolean) = settingWrite("volumeBoost") { prefs.setVolumeBoost(value) }
     fun smartRewind(value: Boolean) = settingWrite("smartRewind") { prefs.setSmartRewind(value) }
     fun debugPro(value: Boolean) = settingWrite("debugPro") { prefs.setDebugPro(value) }

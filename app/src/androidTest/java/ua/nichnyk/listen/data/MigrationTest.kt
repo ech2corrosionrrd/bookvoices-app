@@ -579,6 +579,64 @@ class MigrationTest {
     }
 
     /**
+     * Room 13 (20 листопада 2026): окрема мітка розділів і облік слухання книги.
+     *
+     * Перевіряємо заповнення з наявних даних: `chaptersRenamedAt` бере `renamedAt`,
+     * `startedAt` — найранішу сесію книги, `listenedMs` — суму її сесій (від'ємні
+     * не рахуються), `finishedAt` — `lastPlayedAt` лише в дослуханої. Книга без сесій
+     * лишається з null/0, а не отримує вигадану дату.
+     */
+    @Test
+    fun migrate12To13_backfillsListeningFactsAndChapterStamp() {
+        helper.createDatabase(dbName, 12).use { db ->
+            db.execSQL(
+                """
+                INSERT INTO books
+                (id, title, author, coverPath, addedAt, lastPlayedAt, durationMs, positionMs,
+                 currentChapterIndex, playbackSpeed, completed, pinned, notes, renamedAt)
+                VALUES ('b1', 'Тигролови', 'Багряний', NULL, 1000, 9000, 180000, 4000, 0, 1.0, 1, 0, NULL, 777)
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT INTO books
+                (id, title, author, coverPath, addedAt, lastPlayedAt, durationMs, positionMs,
+                 currentChapterIndex, playbackSpeed, completed, pinned, notes, renamedAt)
+                VALUES ('b2', 'Кайдашева сім’я', 'Нечуй-Левицький', NULL, 1000, NULL, 100000, 0, 0, 1.0, 0, 0, NULL, 0)
+                """.trimIndent(),
+            )
+            for ((id, ts, ms) in listOf(Triple("s1", 5000L, 60_000L), Triple("s2", 3000L, 30_000L), Triple("s3", 7000L, -10L))) {
+                db.execSQL(
+                    "INSERT INTO listening_sessions (id, bookId, bookTitle, author, timestamp, durationMs) " +
+                        "VALUES ('$id', 'b1', 'Тигролови', 'Багряний', $ts, $ms)",
+                )
+            }
+        }
+
+        helper.runMigrationsAndValidate(dbName, 13, true, *allMigrations())
+
+        val db = openMigratedDatabase()
+        try {
+            db.query("SELECT chaptersRenamedAt, startedAt, finishedAt, listenedMs FROM books WHERE id = 'b1'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(777L, it.getLong(0))
+                assertEquals(3000L, it.getLong(1))
+                assertEquals(9000L, it.getLong(2))
+                assertEquals(90_000L, it.getLong(3))
+            }
+            db.query("SELECT chaptersRenamedAt, startedAt, finishedAt, listenedMs FROM books WHERE id = 'b2'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0L, it.getLong(0))
+                assertTrue(it.isNull(1))
+                assertTrue(it.isNull(2))
+                assertEquals(0L, it.getLong(3))
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    /**
      * Найдовший шлях, який узагалі можливий у користувача: версія 1 -> поточна.
      *
      * Решта тестів перевіряє окремі сходинки або доходить до проміжної версії.
@@ -682,6 +740,7 @@ class MigrationTest {
         ListenDatabase.MIGRATION_9_10,
         ListenDatabase.MIGRATION_10_11,
         ListenDatabase.MIGRATION_11_12,
+        ListenDatabase.MIGRATION_12_13,
     )
 
     /** Відкриття справжнім Room перевіряє, що підсумкова схема збігається з оголошеною версією. */

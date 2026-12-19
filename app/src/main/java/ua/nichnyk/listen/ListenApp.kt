@@ -48,6 +48,7 @@ class AppContainer(private val app: Application) {
         demo = DemoFactory(app),
     )
     val player = PlayerManager(app, repo, prefs)
+    val chapterSplitter = ua.nichnyk.listen.data.ChapterSplitter(app, db)
 
     /**
      * Доступність файлів для списків Android Auto. `var` — шов для інструментальних

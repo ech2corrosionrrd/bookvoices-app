@@ -76,3 +76,12 @@ fun shouldStartNightTimer(
     if (dismissedAgoMs != null && dismissedAgoMs in 0L..NIGHT_TIMER_DISMISS_TTL_MS) return false
     return isInNightWindow(nowMinute, startMinute, endMinute)
 }
+
+/**
+ * Чи має автоперехід черги чекати через таймер сну.
+ *
+ * Завершена корутина таймера не рахується: після спрацювання лишається лише
+ * пільгове вікно, а не «таймер, що ще йде».
+ */
+fun isSleepEngaged(sleepModeSet: Boolean, timerJobActive: Boolean, graceActive: Boolean): Boolean =
+    sleepModeSet || timerJobActive || graceActive

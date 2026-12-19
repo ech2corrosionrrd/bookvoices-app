@@ -27,10 +27,13 @@ object Mp4ChapterParser {
     ): List<ChapterMark> {
         if (fileSize < 16L) return emptyList()
         val found = mutableListOf<ChapterMark>()
-        walk(channel, 0L, fileSize, found, depth = 0, fallbackTitle = fallbackTitle)
-        if (found.size < 2) return emptyList()
-        val ordered = found.distinctBy { it.startMs }.sortedBy { it.startMs }
-        return if (ordered.size >= 2) ordered else emptyList()
+        val traks = mutableListOf<QuickTimeChapters.Trak>()
+        walk(channel, 0L, fileSize, found, traks, depth = 0, fallbackTitle = fallbackTitle)
+        val chpl = found.distinctBy { it.startMs }.sortedBy { it.startMs }
+        val quickTime = QuickTimeChapters.resolve(channel, traks, fallbackTitle)
+        // QuickTime wins a tie: Apple writes it, `chpl` is often only a copy.
+        val best = if (chpl.size > quickTime.size) chpl else quickTime
+        return if (best.size >= 2) best else emptyList()
     }
 
     fun parseChplPayload(
@@ -92,6 +95,7 @@ object Mp4ChapterParser {
         start: Long,
         end: Long,
         out: MutableList<ChapterMark>,
+        traks: MutableList<QuickTimeChapters.Trak>,
         depth: Int,
         fallbackTitle: (Int) -> String,
     ) {
@@ -124,8 +128,12 @@ object Mp4ChapterParser {
             val payloadStart = pos + headerSize
             val payloadEnd = pos + size
             when (type) {
-                "moov", "udta", "trak", "mdia" ->
-                    walk(channel, payloadStart, payloadEnd, out, depth + 1, fallbackTitle)
+                "trak" -> {
+                    QuickTimeChapters.readTrak(channel, payloadStart, payloadEnd, traks)
+                    walk(channel, payloadStart, payloadEnd, out, traks, depth + 1, fallbackTitle)
+                }
+                "moov", "udta", "mdia" ->
+                    walk(channel, payloadStart, payloadEnd, out, traks, depth + 1, fallbackTitle)
                 "chpl" -> {
                     val len = (payloadEnd - payloadStart).toInt().coerceAtMost(512 * 1024)
                     if (len > 8) {

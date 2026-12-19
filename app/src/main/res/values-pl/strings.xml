@@ -66,6 +66,9 @@
     <string name="go_to_time_range">Od 0:00 do %1$s</string>
     <string name="go_to_time_invalid">Wpisz czas jako g:mm:ss, najwyżej %1$s</string>
     <string name="go_to_time_go">Przejdź</string>
+    <string name="book_started_on">Rozpoczęto %1$s</string>
+    <string name="book_finished_on">Ukończono %1$s</string>
+    <string name="book_listened_for">Słuchano %1$s</string>
     <string name="book_progress">Książka: %d%%</string>
     <string name="book_progress_chapter">Rozdział %1$d z %2$d · Książka %3$d%%</string>
     <string name="book_time_left">Zostało %1$s przy %2$s</string>
@@ -383,6 +386,8 @@
     <string name="smart_rewind_desc">Automatyczne cofanie o 5–30 s po dłuższej pauzie</string>
     <string name="mono_audio">Dźwięk mono</string>
     <string name="mono_audio_desc">Miksowanie stereo do mono do słuchania na jednej słuchawce</string>
+    <string name="level_volume">Wyrównuj głośność</string>
+    <string name="level_volume_desc">Wyrównuje głośność między rozdziałami i książkami</string>
     <string name="headset_actions_summary">2×: %1$s · 3×: %2$s</string>
     <string name="headset_actions">Przyciski słuchawek</string>
     <string name="headset_actions_desc">Domyślnie przycisk słuchawek reaguje natychmiast na pauzę/odtwarzanie</string>
@@ -509,4 +514,22 @@
     <string name="ab_repeat_waiting_b">A: %s → dotknij dla B</string>
     <string name="ab_repeat_active">A–B: %1$s – %2$s</string>
     <string name="pro_benefit_ab_repeat">Powtarzanie fragmentu A–B</string>
+    <string name="pro_benefit_auto_chapters">Auto-rozdziały z pauz</string>
+
+    <!-- Автоглави за паузами (Pro) -->
+    <string name="auto_chapters_button">Auto-rozdziały 💎</string>
+    <string name="auto_chapters_title">Auto-rozdziały z pauz</string>
+    <string name="auto_chapters_desc">Znajduje długie pauzy w narracji i dzieli w nich książkę na rozdziały. Postęp i zakładki są przenoszone, a oryginalne rozdziały można przywrócić w każdej chwili.</string>
+    <string name="auto_chapters_analyzing">Analiza dźwięku… %1$d%%. Nie zamykaj tego ekranu.</string>
+    <string name="auto_chapters_min_pause">Najkrótsza pauza</string>
+    <string name="auto_chapters_min_chapter">Najkrótszy rozdział</string>
+    <string name="auto_chapters_result">Rozdziałów: %1$d · od %2$s do %3$s</string>
+    <string name="auto_chapters_none">Nie znaleziono wystarczająco długich pauz. Spróbuj krótszej pauzy lub krótszego rozdziału.</string>
+    <string name="auto_chapters_apply">Podziel na rozdziały</string>
+    <string name="auto_chapters_reset">Przywróć oryginalne rozdziały</string>
+    <string name="auto_chapters_done">Książkę podzielono na %1$d rozdziałów</string>
+    <string name="auto_chapters_reset_done">Przywrócono oryginalne rozdziały</string>
+    <string name="auto_chapters_failed">Nie udało się przeanalizować dźwięku</string>
+    <string name="auto_chapters_sec">%1$s s</string>
+    <string name="auto_chapters_min">%1$d min</string>
 </resources>

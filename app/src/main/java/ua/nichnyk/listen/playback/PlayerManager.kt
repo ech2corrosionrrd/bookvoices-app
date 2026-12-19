@@ -90,6 +90,7 @@ data class PlayerUiState(
     val sleepPresetMinutes: Int? = null,
     val skipSilence: Boolean = false,
     val monoAudio: Boolean = false,
+    val levelVolume: Boolean = false,
     val volumeBoost: Boolean = false,
     val queue: List<BookWithChapters> = emptyList(),
     /** Крок перемотування з налаштувань — віджету він потрібен для підпису кнопок. */
@@ -212,10 +213,6 @@ class PlayerManager(
     )
     private val connectMutex = Mutex()
     private val prepareMutex = Mutex()
-    private val queueSaveMutex = Mutex()
-
-    /** Остання черга, успішно записана в базу; доступ лише під [queueSaveMutex]. */
-    private var lastSavedQueueIds: List<String>? = null
     private var controller: MediaController? = null
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -223,24 +220,14 @@ class PlayerManager(
     val errors = _errors.receiveAsFlow()
 
     private var ticker: Job? = null
-    private var sleepJob: Job? = null
-
-    /** Живе, поки триває пільгове вікно після спрацювання таймера сну. */
-    private var sleepGraceJob: Job? = null
-
     /** Відкладений запис швидкості: слайдер шле десятки значень за одне протягування. */
     private var speedPersistJob: Job? = null
 
     /** Те саме для висоти тону. */
     private var pitchPersistJob: Job? = null
 
-    /** У якому режимі був останній таймер — щоб струшування завело такий самий. */
-    private var lastSleepMode: SleepTimerMode? = null
-    /** Монотонний час ручного скасування таймера сну — щоб нічний розклад не вмикав його знову тієї ж ночі. */
-    private var nightTimerDismissedAtElapsedMs: Long = 0L
     private var settings = UserSettings()
     private var loadedBookId: String? = null
-    private var endOfChapterTargetIndex: Int? = null
 
     /** true лише після того, як користувач реально запустив відтворення поточної книги. */
     private var playbackStarted = false
@@ -261,18 +248,29 @@ class PlayerManager(
         userSeekAtMs = android.os.SystemClock.elapsedRealtime()
     }
     private var endedHandled = false
-    private var lastPersistedPositionMs = -1L
-    private var lastPersistedChapterIndex = -1
-    private var pendingListenMs = 0L
     private var errorSkipCount = 0
     private var releasingController = false
 
     /** Глави, тривалість яких уже полікували цим запуском; див. [repairChapterDurationIfUnknown]. */
     private val repairedChapterIds = mutableSetOf<String>()
 
-    private val shakeDetector = ShakeDetector(app) {
-        onShakeDetected()
+    private val shakeDetector: ShakeDetector = ShakeDetector(app) {
+        sleep.onShakeDetected()
     }
+
+    private val queue = PlaybackQueue(scope, _state, repo)
+
+    private val progress = ProgressRecorder(scope, _state, repo, { liveController() }, { playbackStarted })
+
+    private val sleep: SleepTimerController = SleepTimerController(
+        scope = scope,
+        state = _state,
+        liveController = { liveController() },
+        withLiveController = { block -> withLiveController(block) },
+        settings = { settings },
+        shakeDetector = shakeDetector,
+        haptic = { triggerHaptic() },
+    )
 
     private val sessionListener = object : MediaController.Listener {
         override fun onDisconnected(disconnected: MediaController) {
@@ -280,7 +278,7 @@ class PlayerManager(
             if (controller !== disconnected) return
             val started = playbackStarted
             val snapshot = _state.value
-            flushListening()
+            progress.flush()
             if (started) {
                 val book = snapshot.book
                 if (book != null) {
@@ -315,7 +313,7 @@ class PlayerManager(
                     userSeekAtMs = 0L
                 } else if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) {
                     userSeekAtMs = 0L
-                    persist(force = true, afterSeek = true)
+                    progress.persist(force = true, afterSeek = true)
                 }
             }
             if (player.playbackState == Player.STATE_ENDED && !player.hasNextMediaItem()) {
@@ -335,7 +333,7 @@ class PlayerManager(
                 val book = _state.value.book
                 if (book != null) {
                     scope.launch {
-                        flushListening()
+                        progress.flush()
                         runCatching {
                             repo.saveProgress(
                                 bookId = book.book.id,
@@ -346,11 +344,11 @@ class PlayerManager(
                                 completed = true,
                             )
                         }
-                        val isSleepActive = _state.value.sleepMode != null || sleepJob != null || sleepGraceJob != null
+                        val isSleepActive = sleep.isEngaged
                         val q = _state.value.queue
                         if (q.isEmpty()) offerNextInSeries(book)
-                        if (q.isNotEmpty() && !isSleepActive) {
-                            val nextBook = q.first()
+                        val nextBook = QueueOps.nextAfterEnd(q, isSleepActive)
+                        if (nextBook != null) {
                             // Через removeFromQueue, а не _state.update: інакше знята
                             // з черги книга лишалася б у ній на диску й повернулася
                             // після перезапуску процесу.
@@ -442,24 +440,22 @@ class PlayerManager(
                 if (_state.value.monoAudio != s.monoAudio) {
                     _state.update { it.copy(monoAudio = s.monoAudio) }
                 }
+                if (_state.value.levelVolume != s.levelVolume) {
+                    _state.update { it.copy(levelVolume = s.levelVolume) }
+                }
                 if (_state.value.volumeBoost != s.volumeBoost) {
                     _state.update { it.copy(volumeBoost = s.volumeBoost) }
                 }
                 if (!s.isPro && _state.value.abLoop != null) {
                     _state.update { it.copy(abLoop = null) }
                 }
-                if (!s.shakeToExtendSleep) {
-                    disarmSleepGrace()
-                    shakeDetector.stop()
-                } else if (_state.value.sleepRemainingMs != null || sleepGraceJob != null) {
-                    shakeDetector.start()
-                }
+                sleep.onSettings(s)
             }
         }
         scope.launch {
             runCatching { connectController() }
             startTicker()
-            restoreQueue()
+            queue.restore()
             adoptRunningSession()
             restoreLastBookIfNeeded()
             prefs.lastBookId.collect { id ->
@@ -665,6 +661,41 @@ class PlayerManager(
         if (forgetLast && shouldForgetLastBook(prefs.lastBookId.first(), bookId)) prefs.setLastBookId(null)
     }
 
+    /**
+     * Обгортка для зміни розбиття книги на глави (автоглави, скидання).
+     *
+     * Якщо книга зараз у плеєрі: спершу живу позицію записуємо в БД (інакше перерахунок
+     * піде зі старого місця), виконуємо [block], а після успіху (результат не null)
+     * перезавантажуємо книгу з нових глав на перенесеній позиції; грала — продовжує грати.
+     * Не `clearIfCurrent` самостійно: той лише прибирає книгу й не вміє повернути її на місце.
+     */
+    suspend fun <T : Any> restructuring(bookId: String, block: suspend () -> T?): T? {
+        val s = _state.value
+        val live = s.book?.book?.id == bookId || loadedBookId == bookId
+        if (!live) return block()
+        // playWhenReady, а не isPlaying: під час буферизації після перемотки isPlaying
+        // на мить false, хоча слухач «грає» й має продовжити після розбиття.
+        val wasPlaying = withContext(Dispatchers.Main.immediate) { liveController()?.playWhenReady } ?: s.isPlaying
+        s.book?.let { b ->
+            runCatching {
+                repo.saveProgress(
+                    bookId = bookId,
+                    chapterIndex = s.chapterIndex,
+                    positionMs = s.positionMs,
+                    durationHint = b.book.durationMs,
+                    speed = s.speed,
+                    touchLastPlayed = false,
+                )
+            }
+        }
+        val result = block() ?: return null
+        clearIfCurrent(bookId, forgetLast = false)
+        repo.getBook(bookId)?.let { fresh ->
+            prepare(fresh, fresh.book.currentChapterIndex, fresh.book.positionMs, autoPlay = wasPlaying)
+        }
+        return result
+    }
+
     /** Повна зупинка: відновлення бекапу замінює полицю, старий плеєр лишати небезпечно. */
     suspend fun resetPlayback() {
         clearQueue()
@@ -677,13 +708,11 @@ class PlayerManager(
     }
 
     private fun stopAndForgetLocked() {
-        clearSleepInternal()
+        sleep.clear()
         playbackStarted = false
         endedHandled = true
         loadedBookId = null
-        lastPersistedPositionMs = -1L
-        lastPersistedChapterIndex = -1
-        pendingListenMs = 0L
+        progress.resetAll()
         val snapshot = _state.value
         // Черга переживає зупинку поточної книги: сюди приходять і видалення однієї
         // книги, і перепривʼязка файлів, а вони до списку «далі» стосунку не мають.
@@ -912,337 +941,43 @@ class PlayerManager(
         scope.launch { prefs.setMonoAudio(enabled) }
     }
 
+    /** Як і моно: лише пишеться в налаштування, а конвеєр звуку читає його в PlaybackService. */
+    fun setLevelVolume(enabled: Boolean) {
+        _state.update { it.copy(levelVolume = enabled) }
+        scope.launch { prefs.setLevelVolume(enabled) }
+    }
+
     fun setVolumeBoost(enabled: Boolean) {
         _state.update { it.copy(volumeBoost = enabled) }
         scope.launch { prefs.setVolumeBoost(enabled) }
     }
 
 
-    /**
-     * [android.os.SystemClock.elapsedRealtime], а не системний час: синхронізація з NTP
-     * або зміна часового поясу зсувала стінний годинник, і таймер сну спрацьовував
-     * не тоді, коли його ставили.
-     */
-    fun startSleep(minutes: Int) {
-        nightTimerDismissedAtElapsedMs = 0L
-        clearSleepInternal()
-        var left = minutes * 60_000L
-        lastSleepMode = SleepTimerMode.Minutes
-        _state.update {
-            it.copy(sleepMode = SleepTimerMode.Minutes, sleepPresetMinutes = minutes, sleepRemainingMs = left)
-        }
-        if (settings.shakeToExtendSleep) shakeDetector.start()
-        sleepJob = scope.launch {
-            var lastTick = android.os.SystemClock.elapsedRealtime()
-            while (isActive) {
-                // Крок відліку — див. SleepLogic; ніколи не перестрибує кінець таймера.
-                delay(nextSleepTickDelay(left))
-                val now = android.os.SystemClock.elapsedRealtime()
-                val elapsed = now - lastTick
-                lastTick = now
-                // Пауза зупиняє відлік. Доти таймер жив за стінним годинником і
-                // догоряв у тиші: поставив 15 хвилин, зупинив на 20 — таймера вже
-                // немає, хоча слухач вважає його заведеним. Два інші режими
-                // рахують по відтворенню, і цей має рахувати так само.
-                if (liveController()?.isPlaying != true) continue
-                left -= elapsed
-                if (left <= 0L) {
-                    fadeAndPause()
-                    _state.update { it.copy(sleepRemainingMs = null, sleepMode = null, sleepPresetMinutes = null) }
-                    armSleepGrace()
-                    break
-                }
-                _state.update { it.copy(sleepRemainingMs = left) }
-            }
-        }
-    }
+    fun startSleep(minutes: Int) = sleep.startMinutes(minutes)
 
-    fun startSleepUntilChapterEnd() {
-        nightTimerDismissedAtElapsedMs = 0L
-        clearSleepInternal()
-        lastSleepMode = SleepTimerMode.EndOfChapter
-        _state.update { it.copy(sleepMode = SleepTimerMode.EndOfChapter) }
-        if (settings.shakeToExtendSleep) shakeDetector.start()
+    fun startSleepUntilChapterEnd() = sleep.untilChapterEnd()
 
-        sleepJob = scope.launch {
-            val startCtrl = liveController()
-            if (startCtrl == null) {
-                // Без контролера таймер не запрацює: знімаємо режим сну, який виставили вище,
-                // інакше інтерфейс лишився б у «сні» без жодного відліку.
-                shakeDetector.stop()
-                _state.update { it.copy(sleepRemainingMs = null, sleepMode = null, sleepPresetMinutes = null) }
-                return@launch
-            }
-            endOfChapterTargetIndex = startCtrl.currentMediaItemIndex
-            while (isActive) {
-                val ctrl = liveController()
-                if (ctrl == null) {
-                    dropSleepState()
-                    return@launch
-                }
-                val targetIdx = endOfChapterTargetIndex ?: break
-                val nowIdx = ctrl.currentMediaItemIndex
-                val dur = ctrl.duration.takeIf { it > 0 } ?: _state.value.durationMs
-                val pos = ctrl.currentPosition
-                val remaining = (dur - pos).coerceAtLeast(0L)
+    fun startSleepUntilBookEnd() = sleep.untilBookEnd()
 
-                _state.update { it.copy(sleepRemainingMs = wallClockMs(remaining)) }
-
-                // Згасання починається завчасно, щоб завершитися саме на межі глави.
-                // Раніше поріг був 1 с, а саме згасання триває майже 3 с — плеєр
-                // гарантовано встигав перейти в наступну главу до паузи.
-                if (nowIdx != targetIdx || remaining <= sleepLeadContentMs() || ctrl.playbackState == Player.STATE_ENDED) {
-                    val wasOnTarget = nowIdx == targetIdx
-                    fadeAndPause()
-                    if (wasOnTarget) {
-                        // Якщо згасання все ж перетнуло межу, стаємо на початок нової глави:
-                        // інакше збережена позиція опиняється всередині наступної,
-                        // і слухач втрачає місце, на якому заснув.
-                        val landed = liveController()?.currentMediaItemIndex
-                        if (landed != null && landed != targetIdx) {
-                            withLiveController { it.seekTo(landed, 0L) }
-                        }
-                    }
-                    _state.update { it.copy(sleepRemainingMs = null, sleepMode = null, sleepPresetMinutes = null) }
-                    endOfChapterTargetIndex = null
-                    armSleepGrace()
-                    break
-                }
-                delay(SLEEP_POLL_MS)
-            }
-        }
-    }
-
-    fun startSleepUntilBookEnd() {
-        nightTimerDismissedAtElapsedMs = 0L
-        clearSleepInternal()
-        lastSleepMode = SleepTimerMode.EndOfBook
-        _state.update { it.copy(sleepMode = SleepTimerMode.EndOfBook) }
-        if (settings.shakeToExtendSleep) shakeDetector.start()
-
-        sleepJob = scope.launch {
-            while (isActive) {
-                // Без контролера чи книги таймер не відлічить: знімаємо режим сну, інакше
-                // інтерфейс лишився б у «сні» без жодного відліку (як і в кінці глави).
-                val ctrl = liveController()
-                val book = _state.value.book
-                if (ctrl == null || book == null) {
-                    dropSleepState()
-                    return@launch
-                }
-                val chapters = book.chapters
-                val currentIdx = ctrl.currentMediaItemIndex
-                val currentPos = ctrl.currentPosition
-                val currentDur = ctrl.duration.takeIf { it > 0 } ?: chapters.getOrNull(currentIdx)?.durationMs ?: 0L
-
-                val remainingInCurrent = (currentDur - currentPos).coerceAtLeast(0L)
-                val remainingInUpcoming = if (currentIdx + 1 < chapters.size) {
-                    chapters.subList(currentIdx + 1, chapters.size).sumOf { it.durationMs }
-                } else 0L
-                val totalRemaining = remainingInCurrent + remainingInUpcoming
-
-                _state.update { it.copy(sleepRemainingMs = wallClockMs(totalRemaining)) }
-
-                val isLastChapter = currentIdx >= chapters.size - 1
-                if ((isLastChapter && remainingInCurrent <= sleepLeadContentMs()) || ctrl.playbackState == Player.STATE_ENDED) {
-                    fadeAndPause()
-                    _state.update { it.copy(sleepRemainingMs = null, sleepMode = null, sleepPresetMinutes = null) }
-                    armSleepGrace()
-                    break
-                }
-                delay(SLEEP_POLL_MS)
-            }
-        }
-    }
-
-    /** Скидає видимий стан сну, коли таймер не може працювати (контролер втрачено). */
-    private fun dropSleepState() {
-        shakeDetector.stop()
-        endOfChapterTargetIndex = null
-        _state.update { it.copy(sleepRemainingMs = null, sleepMode = null, sleepPresetMinutes = null) }
-    }
-
-    fun cancelSleep() {
-        if (_state.value.sleepMode != null || sleepJob != null) {
-            nightTimerDismissedAtElapsedMs = android.os.SystemClock.elapsedRealtime().coerceAtLeast(1L)
-        }
-        clearSleepInternal()
-    }
+    fun cancelSleep() = sleep.cancel()
 
     /** Для тестів: PlayerManager спільний між ними, і ручне скасування в одному не має глушити нічний таймер в іншому. */
-    internal fun resetNightTimerDismissal() {
-        nightTimerDismissedAtElapsedMs = 0L
-    }
+    internal fun resetNightTimerDismissal() = sleep.resetNightTimerDismissal()
 
-    private fun clearSleepInternal() {
-        sleepJob?.cancel()
-        sleepJob = null
-        disarmSleepGrace()
-        shakeDetector.stop()
-        endOfChapterTargetIndex = null
-        withLiveController { it.volume = 1f }
-        _state.update { it.copy(sleepRemainingMs = null, sleepMode = null, sleepPresetMinutes = null) }
-    }
+    fun addToQueue(book: BookWithChapters) = queue.add(book)
 
-    fun addToQueue(book: BookWithChapters) {
-        updateQueue { queue ->
-            if (queue.any { it.book.id == book.book.id } || _state.value.book?.book?.id == book.book.id) {
-                queue
-            } else {
-                queue + book
-            }
-        }
-    }
+    fun removeFromQueue(bookId: String) = queue.remove(bookId)
 
-    fun removeFromQueue(bookId: String) {
-        updateQueue { queue -> queue.filterNot { it.book.id == bookId } }
-    }
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) = queue.move(fromIndex, toIndex)
 
-    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
-        updateQueue { queue ->
-            if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) {
-                queue
-            } else {
-                queue.toMutableList().apply {
-                    val item = removeAt(fromIndex)
-                    add(toIndex, item)
-                }
-            }
-        }
-    }
+    fun clearQueue() = queue.clear()
 
-    fun clearQueue() {
-        updateQueue { emptyList() }
-    }
+    /** Безумовно перечитує чергу з бази: відновлення з бекапу міняє queue_items повз плеєр. */
+    suspend fun reloadQueue() = queue.reload()
 
-    /**
-     * Єдиний шлях зміни черги: оновити стан і одразу відкласти новий порядок на диск.
-     *
-     * Раніше черга жила лише в PlayerUiState, а систему ніщо не тримає від того, щоб
-     * прибрати процес застосунку на паузі — і список «далі» зникав, нічого не сказавши.
-     */
-    private fun updateQueue(transform: (List<BookWithChapters>) -> List<BookWithChapters>) {
-        val before = _state.value.queue.map { it.book.id }
-        _state.update { s -> s.copy(queue = transform(s.queue)) }
-        val after = _state.value.queue.map { it.book.id }
-        if (before == after) return
-        scope.launch {
-            // Збереження серіалізоване, а пишемо актуальну чергу на момент запису, а не
-            // знімок виклику: раніше окремі корутини могли завершитися в іншому порядку,
-            // і в базі лишалася стара черга.
-            queueSaveMutex.withLock {
-                val latest = _state.value.queue.map { it.book.id }
-                // Склеювання: при швидких перетягуваннях у мʼютекса стоїть десяток
-                // корутин, і всі, крім першої, бачать уже записаний актуальний стан.
-                if (latest == lastSavedQueueIds) return@withLock
-                runCatching { repo.saveQueue(latest) }
-                    .onSuccess { lastSavedQueueIds = latest }
-                    .onFailure { AppLog.w("PlayerManager: черга не збереглася", it) }
-            }
-        }
-    }
+    /** Черга, а не полиця: пакетне додавання в порядку виділення. */
+    fun batchAddToQueue(books: List<BookWithChapters>) = queue.addAll(books)
 
-    /** Відновлює чергу з бази при старті процесу. Викликається один раз із initialize(). */
-    private suspend fun restoreQueue() {
-        if (_state.value.queue.isNotEmpty()) return
-        val saved = runCatching { repo.loadQueue() }.getOrNull().orEmpty()
-        if (saved.isEmpty()) return
-        _state.update { s -> if (s.queue.isEmpty()) s.copy(queue = saved) else s }
-    }
-
-    /**
-     * Безумовно перечитує чергу з бази.
-     *
-     * Потрібне відновленню з бекапу: воно міняє queue_items повз плеєр, і копія
-     * в памʼяті після цього описує вже неіснуючі книги.
-     */
-    suspend fun reloadQueue() {
-        val saved = runCatching { repo.loadQueue() }.getOrNull().orEmpty()
-        _state.update { it.copy(queue = saved) }
-    }
-
-    /**
-     * Черга, а не полиця: [addToQueue] — це стан самого плеєра, тому пакетний
-     * варіант лишається тут. Закріплення, серія, мітки й видалення книг поїхали
-     * з цього класу до тих, хто ними й розпоряджається, — ViewModel і репозиторій.
-     */
-    fun batchAddToQueue(books: List<BookWithChapters>) {
-        books.forEach { addToQueue(it) }
-    }
-
-    /**
-     * Нічний таймер сну за розкладом: відтворення щойно почалося, ми в нічному вікні
-     * і ніхто не заводив таймер сам — заводимо хвилинний. Годинник береться стінний
-     * (вікно задане «за доби»), а сам відлік, як завжди, іде за відтворенням.
-     */
-    private fun maybeStartNightTimer() {
-        val s = settings
-        val now = java.util.Calendar.getInstance()
-        val nowMinute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
-        if (!isInNightWindow(nowMinute, s.nightTimerStartMinute, s.nightTimerEndMinute)) {
-            nightTimerDismissedAtElapsedMs = 0L
-            return
-        }
-        val dismissedAgoMs = nightTimerDismissedAtElapsedMs
-            .takeIf { it > 0L }
-            ?.let { (android.os.SystemClock.elapsedRealtime() - it).coerceAtLeast(0L) }
-        if (shouldStartNightTimer(
-                enabled = s.nightTimerEnabled,
-                timerActive = _state.value.sleepMode != null,
-                nowMinute = nowMinute,
-                startMinute = s.nightTimerStartMinute,
-                endMinute = s.nightTimerEndMinute,
-                dismissedAgoMs = dismissedAgoMs,
-            )
-        ) {
-            startSleep(s.nightTimerMinutes)
-        }
-    }
-
-    /**
-     * Пільгове вікно після спрацювання таймера.
-     *
-     * Раніше акселерометр вимикався тієї ж миті, коли таймер ставив на паузу, — тобто
-     * саме тоді, коли жест найпотрібніший: слухач куняє, за хвилину розплющує очі й
-     * хоче продовжити, не шукаючи телефон. Тепер струшування ще [SLEEP_GRACE_MS]
-     * повертає відтворення й заново заводить таймер у тому ж режимі.
-     */
-    private fun armSleepGrace() {
-        if (!settings.shakeToExtendSleep) {
-            shakeDetector.stop()
-            return
-        }
-        sleepGraceJob?.cancel()
-        shakeDetector.start()
-        sleepGraceJob = scope.launch {
-            delay(SLEEP_GRACE_MS)
-            shakeDetector.stop()
-            sleepGraceJob = null
-        }
-    }
-
-    private fun disarmSleepGrace() {
-        sleepGraceJob?.cancel()
-        sleepGraceJob = null
-    }
-
-    private fun onShakeDetected() {
-        if (!settings.shakeToExtendSleep) return
-        withLiveController { it.volume = 1f }
-        if (_state.value.sleepRemainingMs == null) {
-            // Таймер уже спрацював: ми в пільговому вікні. Спершу знімаємо з паузи,
-            // інакше заведений таймер відлічував би тишу.
-            if (sleepGraceJob == null) return
-            disarmSleepGrace()
-            withLiveController { it.play() }
-        }
-        when (lastSleepMode) {
-            SleepTimerMode.EndOfChapter -> startSleepUntilChapterEnd()
-            SleepTimerMode.EndOfBook -> startSleepUntilBookEnd()
-            else -> startSleep(SLEEP_EXTEND_MINUTES)
-        }
-        triggerHaptic()
-    }
 
     private fun triggerHaptic() {
         runCatching {
@@ -1284,9 +1019,7 @@ class PlayerManager(
         ticker?.cancel()
         speedPersistJob?.cancel()
         pitchPersistJob?.cancel()
-        sleepJob?.cancel()
-        sleepGraceJob?.cancel()
-        shakeDetector.stop()
+        sleep.release()
         val c = controller
         controller = null
         if (c != null) {
@@ -1525,8 +1258,7 @@ class PlayerManager(
             loadedBookId = book.book.id
             playbackStarted = autoPlay
             endedHandled = false
-            lastPersistedPositionMs = -1L
-            lastPersistedChapterIndex = -1
+            progress.resetPersisted()
             _state.update {
                 it.copy(
                     book = book.copy(chapters = chapters),
@@ -1537,6 +1269,7 @@ class PlayerManager(
                     skipSilence = settings.skipSilence,
                     voicePreset = settings.voicePreset,
                     monoAudio = settings.monoAudio,
+                    levelVolume = settings.levelVolume,
                     abLoop = null,
                     nextInSeries = null,
                 )
@@ -1604,8 +1337,8 @@ class PlayerManager(
         ticker = scope.launch {
             _state.map { it.isPlaying }.distinctUntilChanged().collectLatest { playing ->
                 if (!playing) {
-                    flushListening()
-                    persist(force = true)
+                    progress.flush()
+                    progress.persist(force = true)
                     if (playbackStarted && settings.webDavAutoSync && settings.webDavServer.isNotBlank()) {
                         ua.nichnyk.listen.data.WebDavSyncScheduler.enqueueAfterListening(app)
                     }
@@ -1614,7 +1347,7 @@ class PlayerManager(
                 if (settings.webDavAutoSync) {
                     ua.nichnyk.listen.data.WebDavSyncScheduler.cancelAfterListening(app)
                 }
-                maybeStartNightTimer()
+                sleep.maybeStartNight()
                 var n = 0
                 var lastTickMs = SystemClock.elapsedRealtime()
                 while (isActive) {
@@ -1629,36 +1362,15 @@ class PlayerManager(
                     liveController()?.let { ctrl ->
                         publish(ctrl)
                         if (ctrl.isPlaying && elapsed in MIN_TICK_GAP_MS..MAX_TICK_GAP_MS) {
-                            pendingListenMs += elapsed
+                            progress.addListened(elapsed)
                         }
                     }
                     val persistEvery = if (uiVisible) 8 else 2
-                    if (n % persistEvery == 0) persist()
-                    if (pendingListenMs >= LISTEN_FLUSH_MS) flushListening()
+                    if (n % persistEvery == 0) progress.persist()
+                    progress.flushIfDue(LISTEN_FLUSH_MS)
                     n++
                     delay(tickMs)
                 }
-            }
-        }
-    }
-
-    /** Статистику прослуховування накопичуємо в памʼяті й пишемо пачками, а не 150 разів на хвилину. */
-    private fun flushListening() {
-        val delta = pendingListenMs
-        if (delta <= 0L) return
-        pendingListenMs = 0L
-        val book = _state.value.book
-        val bookId = book?.book?.id
-        val bookTitle = book?.book?.title
-        val author = book?.book?.author
-        scope.launch {
-            runCatching {
-                repo.recordListening(
-                    deltaMs = delta,
-                    bookId = bookId,
-                    bookTitle = bookTitle,
-                    author = author,
-                )
             }
         }
     }
@@ -1677,10 +1389,7 @@ class PlayerManager(
             if (_state.value.nextInSeries != null) _state.update { it.copy(nextInSeries = null) }
             // Відтворення повернули кнопкою, а не струшуванням — пільгове вікно
             // більше не потрібне, інакше випадковий рух за хвилину завів би таймер сну.
-            if (sleepGraceJob != null) {
-                disarmSleepGrace()
-                shakeDetector.stop()
-            }
+            sleep.onPlaying()
         }
         val book = _state.value.book
         val chapters = book?.chapters.orEmpty()
@@ -1757,37 +1466,6 @@ class PlayerManager(
         }
     }
 
-    private fun persist(force: Boolean = false, afterSeek: Boolean = false) {
-        // Книгу, яку лише підвантажили при старті додатка, не чіпаємо взагалі:
-        // інакше вона вічно висіла б угорі полиці й у фільтрі «слухаю».
-        // Свідома перемотка — виняток: місце зберігаємо, але полицю не піднімаємо.
-        if (!playbackStarted && !afterSeek) return
-        val s = _state.value
-        val book = s.book ?: return
-        val c = liveController() ?: return
-        val ended = !c.hasNextMediaItem() && c.playbackState == Player.STATE_ENDED
-        val changed = s.positionMs != lastPersistedPositionMs || s.chapterIndex != lastPersistedChapterIndex
-        if (!force && !changed) return
-        lastPersistedPositionMs = s.positionMs
-        lastPersistedChapterIndex = s.chapterIndex
-        scope.launch {
-            runCatching {
-                repo.saveProgress(
-                    bookId = book.book.id,
-                    chapterIndex = s.chapterIndex,
-                    positionMs = s.positionMs,
-                    durationHint = book.book.durationMs,
-                    speed = s.speed,
-                    // null = не чіпати позначку «завершено»: знімати її має лише реальний перезапуск книги.
-                    completed = if (ended) true else null,
-                    // «Востаннє грали» — це про звук, а не про дотик до смужки: від нього рахується
-                    // розумний відкат після паузи. Перемотка на паузі місце зберігає, а час не чіпає.
-                    touchLastPlayed = playbackStarted && !afterSeek,
-                )
-            }
-        }
-    }
-
     private companion object {
         /** Скільки після дії користувача подія розриву позиції ще вважається наслідком його перемотки. */
         const val USER_SEEK_WINDOW_MS = 3_000L
@@ -1813,22 +1491,6 @@ class PlayerManager(
         const val MIN_TICK_GAP_MS = 100L
         const val MAX_TICK_GAP_MS = TICK_BACKGROUND_MS * 5
 
-        /** Крок і період згасання гучності перед паузою за таймером сну. */
-        const val FADE_STEP = 0.06f
-        const val FADE_STEP_MS = 180L
-
-        /** Повна тривалість згасання: від 1.0 до нуля кроками FADE_STEP. */
-        val FADE_TOTAL_MS = (1f / FADE_STEP).toLong() * FADE_STEP_MS
-
-        /** Період опитування таймера «до кінця глави»: позицію в главі інакше не дізнатися. */
-        const val SLEEP_POLL_MS = 500L
-
-        /** Скільки після спрацювання таймера струшування ще повертає відтворення. */
-        const val SLEEP_GRACE_MS = 5 * 60_000L
-
-        /** На скільки струшування продовжує хвилинний таймер. */
-        const val SLEEP_EXTEND_MINUTES = 10
-
         /** Скільки чекати, поки слайдер швидкості зупиниться, перш ніж писати в БД. */
         const val SPEED_PERSIST_DEBOUNCE_MS = 400L
         const val MAX_ERROR_SKIPS = 8
@@ -1843,44 +1505,5 @@ class PlayerManager(
         )
     }
 
-    /** За скільки до кінця глави вмикати згасання, щоб воно завершилося на самій межі. */
-    private fun sleepLeadMs(): Long =
-        if (settings.fadeOnSleep) FADE_TOTAL_MS + SLEEP_POLL_MS else SLEEP_POLL_MS
 
-    /**
-     * Скільки часу справді лишилося слухати, якщо попереду [contentMs] книги.
-     *
-     * «До кінця глави» й «до кінця книги» вимірюють контент, а бейдж таймера
-     * показує зворотний відлік — тобто реальні хвилини. На швидкості 1,5× без
-     * цього перерахунку значок обіцяв 60 хвилин там, де їх було 40.
-     */
-    private fun wallClockMs(contentMs: Long): Long {
-        val speed = _state.value.speed.takeIf { it > 0f } ?: 1f
-        return (contentMs / speed).toLong()
-    }
-
-    /**
-     * Той самий перерахунок у зворотний бік: скільки контенту встигне пройти за
-     * час згасання. Пороги спрацювання порівнюються з контентом, а згасання
-     * триває реальні секунди.
-     */
-    private fun sleepLeadContentMs(): Long {
-        val speed = _state.value.speed.takeIf { it > 0f } ?: 1f
-        return (sleepLeadMs() * speed).toLong()
-    }
-
-    private suspend fun fadeAndPause() {
-        val c = liveController() ?: return
-        if (settings.fadeOnSleep && c.isPlaying) {
-            var volume = 1f
-            while (volume > FADE_STEP) {
-                volume -= FADE_STEP
-                c.volume = volume.coerceAtLeast(0f)
-                delay(FADE_STEP_MS)
-            }
-        }
-        c.pause()
-        c.volume = 1f
-    }
 }
-

@@ -467,7 +467,7 @@ private fun ListenAppRoot(container: AppContainer) {
                     factory = object : ViewModelProvider.Factory {
                         @Suppress("UNCHECKED_CAST")
                         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                            BookDetailViewModel(app, container.repo, container.player, container.prefs, id) as T
+                            BookDetailViewModel(app, container.repo, container.player, container.prefs, id, container.chapterSplitter) as T
                     },
                 )
                 LaunchedEffect(bookVm) {

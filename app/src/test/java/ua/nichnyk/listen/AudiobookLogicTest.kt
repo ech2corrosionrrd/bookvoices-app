@@ -224,7 +224,7 @@ class AudiobookLogicTest {
         // Число літералом, а не BackupCodec.VERSION: інакше тест погодиться з
         // будь-якою зміною формату мовчки. Піднімати його треба свідомо — і разом
         // із записом у README про те, що саме додала нова версія.
-        assertEquals(4, decoded.version)
+        assertEquals(5, decoded.version)
     }
 
     @Test

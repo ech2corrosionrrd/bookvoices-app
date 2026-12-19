@@ -17,6 +17,9 @@ object BackupCodec {
      * 3 — `tags` і `listeningSessions`, згодом `characters`, `notes` і
      *     `deletedCharacters`.
      * 4 — `deletedBookmarks`, `deletedTags` і `renamedAt` у книзі.
+     * 5 — `chaptersRenamedAt`, `startedAt`, `finishedAt`, `listenedMs` у книзі (Room 13).
+     *     У файлі v1–v4 `renamedAt` покривав і назви розділів, тож там
+     *     `chaptersRenamedAt` береться з нього.
      *
      * Номер підняли саме тому, що до цього так не робили: `characters`, `notes`
      * і `deletedCharacters` доклали до третьої версії, не змінивши число, — і воно
@@ -27,7 +30,7 @@ object BackupCodec {
      * через `opt*` / `isNull`, тож старий файл дає дефолти, а старіша збірка просто
      * не побачить нових масивів. Це запис у журналі, а не перемикач.
      */
-    const val VERSION = 4
+    const val VERSION = 5
 
     data class Payload(
         val version: Int,
@@ -88,6 +91,10 @@ object BackupCodec {
             bObj.put("seriesOrder", b.seriesOrder?.toDouble() ?: JSONObject.NULL)
             bObj.put("notes", b.notes ?: JSONObject.NULL)
             bObj.put("renamedAt", b.renamedAt)
+            bObj.put("chaptersRenamedAt", b.chaptersRenamedAt)
+            bObj.put("startedAt", b.startedAt ?: JSONObject.NULL)
+            bObj.put("finishedAt", b.finishedAt ?: JSONObject.NULL)
+            bObj.put("listenedMs", b.listenedMs)
 
             val chArray = JSONArray()
             for (ch in item.chapters.sortedBy { it.index }) {
@@ -274,6 +281,15 @@ object BackupCodec {
                 // Відсутнє поле = 0 = «ніколи не перейменовували». Файл, зроблений
                 // до появи поля, не має права виглядати свіжішим за локальну назву.
                 renamedAt = bObj.optLong("renamedAt", 0L),
+                // Файл без поля (v1–v4): тоді `renamedAt` покривав і розділи.
+                chaptersRenamedAt = if (bObj.has("chaptersRenamedAt")) {
+                    bObj.optLong("chaptersRenamedAt", 0L)
+                } else {
+                    bObj.optLong("renamedAt", 0L)
+                },
+                startedAt = if (bObj.isNull("startedAt") || !bObj.has("startedAt")) null else bObj.optLong("startedAt").takeIf { it > 0L },
+                finishedAt = if (bObj.isNull("finishedAt") || !bObj.has("finishedAt")) null else bObj.optLong("finishedAt").takeIf { it > 0L },
+                listenedMs = bObj.optLong("listenedMs", 0L).coerceAtLeast(0L),
             )
 
             val chArray = bObj.optJSONArray("chapters") ?: continue
@@ -493,6 +509,14 @@ object BackupCodec {
             title = if (cloudWinsIdentity) incoming.title else local.title,
             author = if (cloudWinsIdentity) incoming.author else local.author,
             renamedAt = maxOf(local.renamedAt, incoming.renamedAt),
+            chaptersRenamedAt = maxOf(local.chaptersRenamedAt, incoming.chaptersRenamedAt),
+            // Перше слухання — найраніше з двох; невідоме (null) не стирає відоме.
+            startedAt = listOfNotNull(local.startedAt, incoming.startedAt).minOrNull(),
+            // Дата завершення йде разом із прапорцем «дослухано» — від того ж боку.
+            finishedAt = if (cloudWinsProgress) incoming.finishedAt ?: local.finishedAt else local.finishedAt ?: incoming.finishedAt,
+            // Лічильники не додаємо: те саме прослуховування вже є в обох файлах після
+            // першого ж синку, і сума росла б з кожним злиттям. Більший — повніший.
+            listenedMs = maxOf(local.listenedMs, incoming.listenedMs),
             // Закріплення додається, а не заміщується. Файл, зроблений до появи
             // `pinned`, поля просто не має, optBoolean дає false — і злиття
             // мовчки поскидало б усі піни на пристрої. Та сама пастка, що з

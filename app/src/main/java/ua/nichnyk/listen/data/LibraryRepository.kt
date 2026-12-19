@@ -52,6 +52,7 @@ class LibraryRepository(
 ) {
 
     private val dao = db.library()
+    private val exports = LibraryExports(context, dao)
 
     /** Зупиняє плеєр, якщо видаляється поточна книга. Задається з AppContainer. */
     var onBookDeleted: suspend (String) -> Unit = {}
@@ -507,7 +508,7 @@ class LibraryRepository(
 
     /**
      * Нові назви глав (id глави → назва). Порожні й незмінні відкидаються.
-     * Мітка `renamedAt` книги оновлюється — за нею синхронізація переносить назви на інші пристрої.
+     * Мітка `chaptersRenamedAt` книги оновлюється — за нею синхронізація переносить назви на інші пристрої.
      * @return старі назви змінених глав; порожньо, якщо нічого не змінилось.
      */
     suspend fun renameChapters(bookId: String, titles: Map<String, String>): Map<String, String> {
@@ -617,6 +618,7 @@ class LibraryRepository(
             durationHint = durationHint,
             speed = speed,
             completed = completed,
+            now = System.currentTimeMillis(),
         )
     }
 
@@ -789,6 +791,7 @@ class LibraryRepository(
             // Надгробок їде в бекап, інакше книга повернеться з хмари наступним злиттям.
             dao.upsertTombstone(DeletedBookEntity(id, System.currentTimeMillis()))
         }
+        ChapterSplitter.deleteSnapshot(context, id)
         releaseBookFiles(current, dao.getAllBooks())
         pruneTombstones()
     }
@@ -897,6 +900,9 @@ class LibraryRepository(
         if (deltaMs <= 0) return
         val now = System.currentTimeMillis()
         dao.addListening(ListeningStats.dateKey(now), deltaMs)
+        // Лічильник книги й дата першого слухання — у самій книзі: історія сесій живе
+        // 90 днів, а «скільки слухали цю книгу» не має зникати разом із нею.
+        if (bookId != null) dao.addBookListening(bookId, deltaMs, startedAt = now - deltaMs)
         if (bookId != null && !bookTitle.isNullOrBlank()) {
             // Не insert, а «долити до останньої сесії, якщо вона ще триває»:
             // сюди приходить кожні 30 секунд відтворення, і рядок на кожен виклик
@@ -1291,9 +1297,9 @@ class LibraryRepository(
      * Назви глав і поля книги разом.
      *
      * Якщо розділів різна кількість, новіші назви глав не куди класти. Мітку
-     * `renamedAt` тоді не просуваємо, доки не змінилися ще й назва чи автор:
-     * інакше наступний синк із уже однаковою кількістю розділів вважав би
-     * перейменування застосованим і ніколи б його не переніс.
+     * `chaptersRenamedAt` тоді не просуваємо: інакше наступний синк із уже однаковою
+     * кількістю розділів вважав би перейменування застосованим і ніколи б його не
+     * переніс. Назва й автор книги мають власну мітку `renamedAt` (Room 13).
      * [coverRedraws] — згенеровані обкладинки, які треба перемалювати вже після коміту.
      */
     private suspend fun mergeIdentityAndChapters(
@@ -1303,16 +1309,27 @@ class LibraryRepository(
         coverRedraws: MutableList<Triple<String, String, String>>,
     ) {
         val stampBlocked = mergeChapterTitlesIfNewer(local, incoming, incomingChapters)
-        val incomingBook = if (
-            stampBlocked &&
-            incoming.title == local.book.title &&
-            incoming.author == local.book.author
-        ) {
-            incoming.copy(renamedAt = local.book.renamedAt)
+        // Назви не перенесено (різна кількість розділів) — мітку розділів не просуваємо,
+        // щоб наступний синк, уже з однаковою кількістю, їх переніс. Мітка назви книги
+        // від цього не залежить (Room 13: окремі мітки).
+        val incomingBook = if (stampBlocked) {
+            incoming.copy(chaptersRenamedAt = local.book.chaptersRenamedAt)
         } else {
             incoming
         }
-        val merged = BackupCodec.mergeBook(local.book, incomingBook) ?: return
+        // Місце прогресу відносне до глав: якщо розбиття різні (книгу порізали на частини
+        // або долили файли), переводимо його через абсолютний час книги.
+        val (placedIndex, placedPosition) = ChapterRestructure.remap(
+            from = incomingChapters,
+            to = local.chapters,
+            index = incomingBook.currentChapterIndex,
+            positionMs = incomingBook.positionMs,
+        )
+        val placedIncoming = incomingBook.copy(
+            currentChapterIndex = placedIndex,
+            positionMs = placedPosition,
+        )
+        val merged = BackupCodec.mergeBook(local.book, placedIncoming) ?: return
         dao.updateBook(merged)
         if ((merged.title != local.book.title || merged.author != local.book.author) &&
             covers.isGenerated(local.book.coverPath)
@@ -1332,7 +1349,7 @@ class LibraryRepository(
         incoming: BookEntity,
         incomingChapters: List<ChapterEntity>,
     ): Boolean {
-        if (incoming.renamedAt <= local.book.renamedAt) return false
+        if (incoming.chaptersRenamedAt <= local.book.chaptersRenamedAt) return false
         if (incomingChapters.size != local.chapters.size) return true
         val incomingByIndex = incomingChapters.associateBy { it.index }
         val wanted = local.chapters.mapNotNull { localCh ->
@@ -1341,7 +1358,7 @@ class LibraryRepository(
         }.toMap()
         val changes = ChapterNaming.changes(local.chapters, wanted)
         if (changes.isNotEmpty()) {
-            dao.renameChapters(local.book.id, changes, renamedAt = incoming.renamedAt)
+            dao.renameChapters(local.book.id, changes, renamedAt = incoming.chaptersRenamedAt)
         }
         return false
     }
@@ -1427,147 +1444,15 @@ class LibraryRepository(
         books, query, filter, sortOrder, selectedTag, bookTagsMap, selectedSeries, missingBookIds,
     )
 
-    suspend fun exportCatalogMarkdown(): String = withContext(Dispatchers.IO) {
-        val books = dao.getAllBooks().sortedWith(compareBy({ it.book.author }, { it.book.title }))
-        val now = java.text.SimpleDateFormat("d MMMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-        val sb = StringBuilder()
-        sb.appendLine("# ${context.forAppLocale().getString(R.string.export_catalog_title)}")
-        sb.appendLine("${context.forAppLocale().getString(R.string.export_catalog_exported_at, now)}\n")
+    suspend fun exportCatalogMarkdown(): String = exports.catalogMarkdown()
 
-        val totalDurationMs = books.sumOf { it.book.durationMs }
-        val totalHours = totalDurationMs / (1000 * 60 * 60)
-        val totalMins = (totalDurationMs / (1000 * 60)) % 60
-        val durFormatted = if (totalHours > 0) "${totalHours} ${context.forAppLocale().getString(R.string.unit_hours_short)} ${totalMins} ${context.forAppLocale().getString(R.string.unit_minutes_short)}" else "${totalMins} ${context.forAppLocale().getString(R.string.unit_minutes_short)}"
+    suspend fun exportHistoryCsv(): String = exports.historyCsv()
 
-        sb.appendLine("- **${context.forAppLocale().getString(R.string.export_catalog_total_books, books.size)}**")
-        sb.appendLine("- **${context.forAppLocale().getString(R.string.export_catalog_total_duration, durFormatted)}**\n")
-        sb.appendLine("---")
-        sb.appendLine()
+    suspend fun exportBookmarksMarkdown(): String = exports.bookmarksMarkdown()
 
-        var currentAuthor = ""
-        for (book in books) {
-            val author = book.book.author.ifBlank { context.forAppLocale().getString(R.string.unknown_author) }
-            if (author != currentAuthor) {
-                currentAuthor = author
-                sb.appendLine("## $currentAuthor\n")
-            }
-            val progressPercent = (book.progress() * 100).toInt()
-            val status = if (book.book.completed) "✅ ${context.forAppLocale().getString(R.string.filter_finished)}" else "🎧 $progressPercent%"
-            val seriesInfo = if (!book.book.series.isNullOrBlank()) {
-                val order = book.book.seriesOrder?.let { " #$it" }.orEmpty()
-                " [${book.book.series}$order]"
-            } else ""
-            val h = book.book.durationMs / (1000 * 60 * 60)
-            val m = (book.book.durationMs / (1000 * 60)) % 60
-            val dur = if (h > 0) "${h} ${context.forAppLocale().getString(R.string.unit_hours_short)} ${m} ${context.forAppLocale().getString(R.string.unit_minutes_short)}" else "${m} ${context.forAppLocale().getString(R.string.unit_minutes_short)}"
+    /** Повний конспект однієї книги в Markdown; null, якщо книги немає. */
+    suspend fun exportBookSummaryMarkdown(bookId: String): String? = exports.bookSummaryMarkdown(bookId)
 
-            sb.appendLine("- **${book.book.title}**$seriesInfo — $dur ($status)")
-        }
-        sb.toString()
-    }
-
-    suspend fun exportHistoryCsv(): String = withContext(Dispatchers.IO) {
-        ListeningStats.exportHistoryCsv(
-            sessions = dao.getAllSessions(),
-            daily = dao.getAllDailyListening(),
-        )
-    }
-
-    suspend fun exportBookmarksMarkdown(): String = withContext(Dispatchers.IO) {
-        val bookmarks = dao.getAllBookmarks()
-        val booksById = dao.getAllBooks().associateBy { it.book.id }
-        val now = java.text.SimpleDateFormat("d MMMM yyyy, HH:mm", java.util.Locale.getDefault())
-            .format(java.util.Date())
-        val sb = StringBuilder()
-        sb.appendLine("# ${context.forAppLocale().getString(R.string.export_bookmarks_title)}")
-        sb.appendLine("${context.forAppLocale().getString(R.string.export_catalog_exported_at, now)}\n")
-        if (bookmarks.isEmpty()) {
-            sb.appendLine(context.forAppLocale().getString(R.string.no_bookmarks))
-            return@withContext sb.toString()
-        }
-        sb.appendLine("- **${context.forAppLocale().getString(R.string.export_bookmarks_total, bookmarks.size)}**\n")
-        sb.appendLine("---\n")
-        val grouped = bookmarks.groupBy { it.bookId }
-        for ((bookId, marks) in grouped) {
-            val book = booksById[bookId]
-            val title = book?.book?.title ?: marks.first().chapterTitle
-            val author = book?.book?.author?.takeIf { it.isNotBlank() }
-            sb.appendLine("## $title")
-            if (!author.isNullOrBlank()) sb.appendLine("*$author*\n")
-            marks.sortedByDescending { it.createdAt }.forEach { mark ->
-                val note = if (mark.note.isNotBlank()) " — «${mark.note}»" else ""
-                val pos = mark.positionMs.formatClock()
-                sb.appendLine("- **${mark.chapterTitle}** ($pos)$note")
-            }
-            sb.appendLine()
-        }
-        sb.toString()
-    }
-
-    /**
-     * Експортує повний конспект однієї книги в Markdown: метадані, прогрес,
-     * мітки, особисті нотатки, персонажів та закладки за порядком розділів.
-     */
-    suspend fun exportBookSummaryMarkdown(bookId: String): String? = withContext(Dispatchers.IO) {
-        val item = dao.getBook(bookId) ?: return@withContext null
-        val book = item.book
-        val tags = dao.getTagsForBook(bookId)
-        val characters = dao.getAllCharacters().filter { it.bookId == bookId }
-        val bookmarks = dao.getAllBookmarks().filter { it.bookId == bookId }
-        val chapterOrder = item.chapters.associate { it.id to it.index }
-
-        val sb = StringBuilder()
-        sb.appendLine("# ${book.title}")
-        val author = book.author.ifBlank { context.forAppLocale().getString(R.string.unknown_author) }
-        sb.appendLine("*$author*")
-        if (!book.series.isNullOrBlank()) {
-            val order = book.seriesOrder?.let {
-                val num = if (it % 1f == 0f) it.toInt().toString() else it.toString()
-                " #$num"
-            }.orEmpty()
-            sb.appendLine("${context.forAppLocale().getString(R.string.series)}: **${book.series}$order**")
-        }
-        val progressPercent = (item.progress() * 100).toInt()
-        val status = if (book.completed) "✅ ${context.forAppLocale().getString(R.string.filter_finished)}" else "🎧 $progressPercent%"
-        sb.appendLine("${context.forAppLocale().getString(R.string.author_stats_duration)}: ${book.durationMs.formatClock()} ($status)")
-        if (tags.isNotEmpty()) {
-            sb.appendLine(tags.joinToString(" ") { "#$it" })
-        }
-        sb.appendLine()
-
-        if (!book.notes.isNullOrBlank()) {
-            sb.appendLine("## ${context.forAppLocale().getString(R.string.book_notes_title)}")
-            sb.appendLine(book.notes.trim())
-            sb.appendLine()
-        }
-
-        if (characters.isNotEmpty()) {
-            sb.appendLine("## ${context.forAppLocale().getString(R.string.characters_title)}")
-            for (ch in characters) {
-                val rolePart = ch.role?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-                val descPart = ch.description?.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
-                sb.appendLine("- **${ch.name}**$rolePart$descPart")
-            }
-            sb.appendLine()
-        }
-
-        if (bookmarks.isNotEmpty()) {
-            sb.appendLine("## ${context.forAppLocale().getString(R.string.bookmarks_title)}")
-            val sortedMarks = bookmarks.sortedWith(
-                compareBy<BookmarkEntity> { chapterOrder[it.chapterId] ?: Int.MAX_VALUE }
-                    .thenBy { it.positionMs }
-                    .thenBy { it.createdAt },
-            )
-            for (mark in sortedMarks) {
-                val chapterPart = mark.chapterTitle.ifBlank { context.forAppLocale().getString(R.string.chapter_word) }
-                val note = if (mark.note.isNotBlank()) " — «${mark.note}»" else ""
-                sb.appendLine("- **$chapterPart** (${mark.positionMs.formatClock()})$note")
-            }
-            sb.appendLine()
-        }
-
-        sb.toString().trimEnd() + "\n"
-    }
     private companion object {
         /**
          * Скільки перевірок доступності тримати в польоті одночасно.

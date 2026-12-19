@@ -132,6 +132,14 @@ android.sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
 android.sourceSets.getByName("main").kotlin.directories.add(if (isFossBuild) "src/foss/java" else "src/play/java")
 
 dependencies {
+    // GHSA-xxph-c9ww-hj94 (guava < 33.7.2): приходить транзитивно з media3-common 1.11.1.
+    // Вразливість у Java-десеріалізації, якої застосунок не використовує, але версію піднімаємо.
+    constraints {
+        implementation("com.google.guava:guava:33.8.0-android") {
+            because("GHSA-xxph-c9ww-hj94: media3 тягне 33.3.1-android")
+        }
+    }
+
     implementation(platform(libs.compose.bom))
     androidTestImplementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

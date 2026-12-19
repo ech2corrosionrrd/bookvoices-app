@@ -137,7 +137,7 @@ class LibraryRepositoryTest {
         assertEquals(mapOf("r-0" to "1"), previous)
         val after = db.library().getBook("r")!!
         assertEquals("Пролог перший", after.chapters.single().title)
-        assertTrue("перейменування глави має ставити мітку часу книги", after.book.renamedAt > 0L)
+        assertTrue("перейменування глави має ставити мітку часу книги", after.book.chaptersRenamedAt > 0L)
         assertEquals("Пролог перший", db.library().getBookmark("bm")!!.chapterTitle)
     }
 
@@ -148,7 +148,7 @@ class LibraryRepositoryTest {
 
         val remote = book("remote", "Кобзар", "content://other").let {
             it.copy(
-                book = it.book.copy(renamedAt = 5_000L),
+                book = it.book.copy(chaptersRenamedAt = 5_000L),
                 chapters = listOf(
                     ChapterEntity("remote-c0", "remote", 0, "Причинна", "content://other/01.mp3", 20_000L),
                     ChapterEntity("remote-c1", "remote", 1, "Перебендя", "content://other/02.mp3", 30_000L),
@@ -160,7 +160,7 @@ class LibraryRepositoryTest {
         assertTrue(repo.mergeBackupJson(json))
 
         val merged = db.library().getBook("local")!!
-        assertEquals(5_000L, merged.book.renamedAt)
+        assertEquals(5_000L, merged.book.chaptersRenamedAt)
         val chapters = merged.chapters.sortedBy { it.index }
         assertEquals(listOf("Причинна", "Перебендя"), chapters.map { it.title })
         assertEquals(listOf("local-c0", "local-c1"), chapters.map { it.id })
@@ -169,23 +169,41 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun mergeRemapsProgressWhenChapterStructureDiffers() = runTest {
+        insertFull(book("local", "Кобзар", "file:///local"))
+        // На іншому пристрої книга — один файл на 50 с, слухач зупинився на 35-й секунді.
+        val oneChapter = book("local", "Кобзар", "content://other").let {
+            it.copy(
+                book = it.book.copy(lastPlayedAt = 9_000L, currentChapterIndex = 0, positionMs = 35_000L),
+                chapters = listOf(ChapterEntity("local-solo", "local", 0, "Кобзар", "content://other/all.mp3", 50_000L)),
+            )
+        }
+        assertTrue(repo.mergeBackupJson(BackupCodec.encode(listOf(oneChapter), emptyList(), emptyList())))
+
+        val merged = db.library().getBook("local")!!
+        // Локально 20 + 30 с: 35 с — це друга глава, 15-та секунда.
+        assertEquals(1, merged.book.currentChapterIndex)
+        assertEquals(15_000L, merged.book.positionMs)
+    }
+
+    @Test
     fun mergeDoesNotConsumeChapterStampWhenCountsDiffer() = runTest {
         insertFull(book("local", "Кобзар", "file:///local"))
         val mismatched = book("local", "Кобзар", "content://other").let { source ->
             source.copy(
-                book = source.book.copy(renamedAt = 5_000L),
+                book = source.book.copy(chaptersRenamedAt = 5_000L),
                 chapters = source.chapters.map { it.copy(title = "Нова ${it.index}") } +
                     ChapterEntity("local-c2", "local", 2, "Нова 2", "content://other/03.mp3", 10_000L),
             )
         }
         assertTrue(repo.mergeBackupJson(BackupCodec.encode(listOf(mismatched), emptyList(), emptyList())))
         val held = db.library().getBook("local")!!
-        assertEquals(0L, held.book.renamedAt)
+        assertEquals(0L, held.book.chaptersRenamedAt)
         assertEquals(listOf("Розділ 1", "Розділ 2"), held.chapters.sortedBy { it.index }.map { it.title })
 
         val aligned = book("local", "Кобзар", "content://other").let { source ->
             source.copy(
-                book = source.book.copy(renamedAt = 5_000L),
+                book = source.book.copy(chaptersRenamedAt = 5_000L),
                 chapters = listOf(
                     source.chapters[0].copy(title = "Причинна"),
                     source.chapters[1].copy(title = "Перебендя"),
@@ -194,7 +212,7 @@ class LibraryRepositoryTest {
         }
         assertTrue(repo.mergeBackupJson(BackupCodec.encode(listOf(aligned), emptyList(), emptyList())))
         val after = db.library().getBook("local")!!
-        assertEquals(5_000L, after.book.renamedAt)
+        assertEquals(5_000L, after.book.chaptersRenamedAt)
         assertEquals(listOf("Причинна", "Перебендя"), after.chapters.sortedBy { it.index }.map { it.title })
     }
 

@@ -60,7 +60,12 @@ interface LibraryDao {
         "UPDATE books SET currentChapterIndex = :chapterIndex, positionMs = :positionMs, " +
             "lastPlayedAt = COALESCE(:lastPlayedAt, lastPlayedAt), " +
             "durationMs = CASE WHEN durationMs > 0 THEN durationMs ELSE :durationHint END, " +
-            "playbackSpeed = :speed, completed = COALESCE(:completed, completed) WHERE id = :bookId",
+            "playbackSpeed = :speed, " +
+            // Дату завершення ставимо лише на переході «не дослухана → дослухана»:
+            // кожен тик після кінця книги її б пересував, а повторне прослуховування
+            // має отримати нову дату, а не першу.
+            "finishedAt = CASE WHEN :completed = 1 AND completed = 0 THEN :now ELSE finishedAt END, " +
+            "completed = COALESCE(:completed, completed) WHERE id = :bookId",
     )
     suspend fun updateProgress(
         bookId: String,
@@ -70,10 +75,22 @@ interface LibraryDao {
         durationHint: Long,
         speed: Float,
         completed: Boolean?,
+        now: Long,
     )
 
-    @Query("UPDATE books SET completed = :completed, lastPlayedAt = COALESCE(lastPlayedAt, :now) WHERE id = :bookId")
+    @Query(
+        "UPDATE books SET " +
+            "finishedAt = CASE WHEN :completed = 1 AND completed = 0 THEN :now ELSE finishedAt END, " +
+            "completed = :completed, lastPlayedAt = COALESCE(lastPlayedAt, :now) WHERE id = :bookId",
+    )
     suspend fun updateCompleted(bookId: String, completed: Boolean, now: Long)
+
+    /** Кожен шматок прослуховування: лічильник книги й дата першого слухання. */
+    @Query(
+        "UPDATE books SET listenedMs = listenedMs + :deltaMs, " +
+            "startedAt = COALESCE(startedAt, :startedAt) WHERE id = :bookId",
+    )
+    suspend fun addBookListening(bookId: String, deltaMs: Long, startedAt: Long)
 
     @Query("UPDATE books SET title = :title, author = :author, coverPath = :coverPath, renamedAt = :renamedAt WHERE id = :bookId")
     suspend fun updateIdentity(bookId: String, title: String, author: String, coverPath: String?, renamedAt: Long)
@@ -95,8 +112,9 @@ interface LibraryDao {
     @Query("UPDATE bookmarks SET chapterTitle = :title WHERE chapterId = :chapterId AND bookId = :bookId")
     suspend fun setBookmarkChapterTitle(bookId: String, chapterId: String, title: String)
 
-    @Query("UPDATE books SET renamedAt = :renamedAt WHERE id = :bookId AND renamedAt < :renamedAt")
-    suspend fun touchRenamedAt(bookId: String, renamedAt: Long)
+    /** Мітка перейменування **розділів** — не назви книги (див. [BookEntity.chaptersRenamedAt]). */
+    @Query("UPDATE books SET chaptersRenamedAt = :renamedAt WHERE id = :bookId AND chaptersRenamedAt < :renamedAt")
+    suspend fun touchChaptersRenamedAt(bookId: String, renamedAt: Long)
 
     /** Усі назви однією транзакцією: «Пронумерувати» на 89 глав не має лишити книгу наполовину. */
     @Transaction
@@ -112,7 +130,7 @@ interface LibraryDao {
                 changed = true
             }
         }
-        if (changed && renamedAt > 0L) touchRenamedAt(bookId, renamedAt)
+        if (changed && renamedAt > 0L) touchChaptersRenamedAt(bookId, renamedAt)
     }
 
     /** Лікує лише нуль: непорожню тривалість з імпорту не чіпає. Повертає кількість змінених глав. */
@@ -163,6 +181,15 @@ interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBookmark(bookmark: BookmarkEntity)
+
+    @Query("SELECT * FROM bookmarks WHERE bookId = :bookId")
+    suspend fun getBookmarksOfBook(bookId: String): List<BookmarkEntity>
+
+    @Query("UPDATE bookmarks SET chapterId = :chapterId, chapterTitle = :chapterTitle, positionMs = :positionMs WHERE id = :id")
+    suspend fun updateBookmarkPlace(id: String, chapterId: String, chapterTitle: String, positionMs: Long)
+
+    @Query("DELETE FROM chapters WHERE bookId = :bookId")
+    suspend fun deleteChaptersOfBook(bookId: String)
 
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun deleteBookmark(id: String)
@@ -497,7 +524,7 @@ abstract class ListenDatabase : RoomDatabase() {
          * її окремо. Тобто підняття версії лишало б тест перевіряти передостанню
          * схему — мовчки й саме тоді, коли нова міграція найризикованіша.
          */
-        const val VERSION = 12
+        const val VERSION = 13
 
         @Volatile
         private var instance: ListenDatabase? = null
@@ -746,6 +773,34 @@ abstract class ListenDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Окрема мітка перейменування розділів і облік слухання книги (20 листопада 2026).
+         *
+         * `chaptersRenamedAt` стартує з `renamedAt`: у 1.18 перейменування розділів
+         * просувало саме його, тож для наявних книг це найкраща відома оцінка, і синк
+         * поводиться як раніше, доки мітки не розійдуться.
+         *
+         * `startedAt` і `listenedMs` — з історії сесій, яка є (вона живе 90 днів), тож для
+         * давно слуханих книг `startedAt` лишиться null, а лічильник — неповним.
+         * `finishedAt` для вже дослуханих — `lastPlayedAt`: точнішої дати немає.
+         */
+        internal val MIGRATION_12_13 = object : androidx.room.migration.Migration(12, 13) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN chaptersRenamedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE books ADD COLUMN startedAt INTEGER")
+                db.execSQL("ALTER TABLE books ADD COLUMN finishedAt INTEGER")
+                db.execSQL("ALTER TABLE books ADD COLUMN listenedMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE books SET chaptersRenamedAt = renamedAt")
+                db.execSQL(
+                    "UPDATE books SET " +
+                        "startedAt = (SELECT MIN(s.timestamp) FROM listening_sessions s WHERE s.bookId = books.id), " +
+                        "listenedMs = COALESCE((SELECT SUM(s.durationMs) FROM listening_sessions s " +
+                        "WHERE s.bookId = books.id AND s.durationMs > 0), 0)",
+                )
+                db.execSQL("UPDATE books SET finishedAt = lastPlayedAt WHERE completed = 1")
+            }
+        }
+
         fun get(context: Context): ListenDatabase {
             return instance ?: synchronized(this) {
                 instance ?: create(context.applicationContext).also { instance = it }
@@ -866,6 +921,7 @@ abstract class ListenDatabase : RoomDatabase() {
                     MIGRATION_9_10,
                     MIGRATION_10_11,
                     MIGRATION_11_12,
+                    MIGRATION_12_13,
                 )
                 // Тільки для пониження версії: поставити поверх свіжої бази старішу
                 // збірку Room не вміє й кидає виняток — застосунок після цього не

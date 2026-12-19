@@ -108,6 +108,7 @@ class FreemiumBoundaryTest {
     fun withoutPro_freeFeaturesStayUntouched() = runTest {
         prefs.setSmartRewind(true)
         prefs.setMonoAudio(true)
+        prefs.setLevelVolume(true)
         prefs.setShowStatsOnShelf(true)
         prefs.setShakeToExtendSleep(true)
         prefs.setDoubleTapSeek(true)
@@ -120,6 +121,7 @@ class FreemiumBoundaryTest {
         val s = prefs.settings.first()
         assertTrue("розумне перемотування безкоштовне", s.smartRewind)
         assertTrue("моно безкоштовне", s.monoAudio)
+        assertTrue("вирівнювання гучності безкоштовне", s.levelVolume)
         assertTrue("статистика на полиці безкоштовна", s.showStatsOnShelf)
         assertTrue("продовження сну струшуванням безкоштовне", s.shakeToExtendSleep)
         assertTrue("подвійний тап безкоштовний", s.doubleTapSeek)

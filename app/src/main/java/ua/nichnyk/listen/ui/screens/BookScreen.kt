@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RemoveDone
 import androidx.compose.material.icons.outlined.Share
 import ua.nichnyk.listen.ui.theme.Spacing
+import ua.nichnyk.listen.ui.components.AutoChaptersSheet
 import ua.nichnyk.listen.ui.components.CharactersBottomSheet
 import ua.nichnyk.listen.ui.shareText
 import androidx.compose.ui.semantics.contentDescription
@@ -140,6 +141,7 @@ fun BookScreen(
     var addTagDialogOpen by rememberSaveable { mutableStateOf(false) }
     var newTagText by rememberSaveable { mutableStateOf("") }
     var charactersSheetOpen by rememberSaveable { mutableStateOf(false) }
+    val autoChaptersUi by vm.autoChaptersUi.collectAsStateWithLifecycle()
     var notesDialogOpen by rememberSaveable { mutableStateOf(false) }
     var notesDraft by rememberSaveable { mutableStateOf("") }
     val loaded = item
@@ -317,6 +319,7 @@ fun BookScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
+                        BookListeningFacts(book.book)
                     }
                 }
                 Spacer(Modifier.height(Spacing.s))
@@ -423,6 +426,15 @@ fun BookScreen(
                         )
                     }
                     androidx.compose.material3.OutlinedButton(
+                        onClick = { if (isPro) vm.startAutoChapters(book) else onRequestPro() },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            if (isPro) stringResource(R.string.auto_chapters_title)
+                            else stringResource(R.string.auto_chapters_button),
+                        )
+                    }
+                    androidx.compose.material3.OutlinedButton(
                         onClick = {
                             notesDraft = book.book.notes.orEmpty()
                             notesDialogOpen = true
@@ -471,6 +483,13 @@ fun BookScreen(
                         TextButton(onClick = { confirmNumbering = true }) {
                             Text(stringResource(R.string.chapters_number_action))
                         }
+                    }
+                }
+                // Скидання безкоштовне навіть без Pro: глави — дані слухача, а не функція.
+                val canResetChapters = remember(book.chapters) { vm.canResetChapters() }
+                if (canResetChapters) {
+                    TextButton(onClick = { vm.resetAutoChapters() }) {
+                        Text(stringResource(R.string.auto_chapters_reset))
                     }
                 }
                 Text(
@@ -773,6 +792,13 @@ fun BookScreen(
         )
     }
 
+    AutoChaptersSheet(
+        state = autoChaptersUi,
+        onParams = vm::setAutoChaptersParams,
+        onApply = vm::applyAutoChapters,
+        onDismiss = vm::dismissAutoChapters,
+    )
+
     if (charactersSheetOpen) {
         CharactersBottomSheet(
             characters = characters,
@@ -861,4 +887,27 @@ private fun NewFilesBanner(
             Text(stringResource(R.string.scan_append_action))
         }
     }
+}
+
+/**
+ * «Почато 3 лист. · Дослухано 20 лист. · Слухали 12 год 5 хв» (план 1.19, №5).
+ * Лише те, що відомо: книги, слухані до Room 13, можуть не мати дати початку
+ * (історія сесій живе 90 днів), а дата завершення має сенс, поки книга дослухана.
+ */
+@Composable
+private fun BookListeningFacts(book: ua.nichnyk.listen.data.BookEntity) {
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val fmt = remember(locale) { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, locale) }
+    val parts = buildList {
+        book.startedAt?.let { add(stringResource(R.string.book_started_on, fmt.format(java.util.Date(it)))) }
+        if (book.completed) book.finishedAt?.let { add(stringResource(R.string.book_finished_on, fmt.format(java.util.Date(it)))) }
+        if (book.listenedMs >= 60_000L) add(stringResource(R.string.book_listened_for, ua.nichnyk.listen.ui.components.listeningTimeText(book.listenedMs)))
+    }
+    if (parts.isEmpty()) return
+    Text(
+        parts.joinToString(" · "),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = Spacing.hair),
+    )
 }

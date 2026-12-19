@@ -122,6 +122,7 @@ class PlayerViewModel(
     }
     fun setSkipSilence(enabled: Boolean) = player.setSkipSilence(enabled)
     fun setMonoAudio(enabled: Boolean) = player.setMonoAudio(enabled)
+    fun setLevelVolume(enabled: Boolean) = player.setLevelVolume(enabled)
     fun setVolumeBoost(enabled: Boolean) = player.setVolumeBoost(enabled)
     fun setVoicePreset(preset: VoicePreset) = player.setVoicePreset(preset)
     fun setPitch(pitch: Float) = player.setPitch(pitch)

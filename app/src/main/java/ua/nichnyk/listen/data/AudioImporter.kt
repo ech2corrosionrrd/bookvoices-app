@@ -2,12 +2,9 @@ package ua.nichnyk.listen.data
 
 import ua.nichnyk.listen.forAppLocale
 import android.content.Context
-import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.storage.StorageManager
 import android.provider.DocumentsContract
-import android.provider.OpenableColumns
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +90,8 @@ data class LibraryBookCandidate(
 
 class AudioImporter(private val context: Context) {
 
+    private val access = SourceAccess(context)
+
     suspend fun fromUris(
         uris: List<Uri>,
         onProgress: (ImportProgress) -> Unit = {},
@@ -100,8 +99,8 @@ class AudioImporter(private val context: Context) {
         // Файли, створені цим імпортом (копії й розпаковане з архівів): якщо імпорт не
         // дійде до кінця, їх треба прибрати, бо жодна книга на них не посилатиметься.
         val copied = mutableListOf<File>()
-        // Один знімок дозволів на весь імпорт (див. GrantSnapshot).
-        val grants = GrantSnapshot()
+        // Один знімок дозволів на весь імпорт (див. SourceAccess.GrantSnapshot).
+        val grants = access.GrantSnapshot()
         try {
             // Імена знімаємо до копіювання: ACTION_SEND дає file:// з UUID, і сортування після
             // persistOrCopy розкладає розділи в випадковому порядку. Архів ZIP розгортається
@@ -109,7 +108,7 @@ class AudioImporter(private val context: Context) {
             var zipCoverBytes: ByteArray? = null
             val rawEntries = uris.flatMap { uri ->
                 coroutineContext.ensureActive()
-                val name = displayName(uri).orEmpty()
+                val name = access.displayName(uri).orEmpty()
                 if (isZip(uri, name)) {
                     val (extracted, coverFromZip) = extractZip(uri, name, onProgress)
                     if (zipCoverBytes == null && coverFromZip != null) {
@@ -147,7 +146,7 @@ class AudioImporter(private val context: Context) {
                 // Із запису архіву беремо лише ім'я файла: шлях у ньому — ключ порядку.
                 val fileName = name.substringAfterLast('/')
                 onProgress(ImportProgress(index, ordered.size, fileName.ifBlank { null }))
-                val resolved = persistOrCopy(uri, fileName, grants)
+                val resolved = access.persistOrCopy(uri, fileName, grants)
                 resolved.copiedFile?.let { copied += it }
                 readExpanded(resolved.uri, fileName.ifBlank { null })
             }
@@ -175,15 +174,15 @@ class AudioImporter(private val context: Context) {
         onProgress: (ImportProgress) -> Unit,
     ): Pair<List<ExtractedAudio>, ByteArray?> {
         val dir = File(context.filesDir, "imports").apply { mkdirs() }
-        val needed = sourceSize(uri)
-        if (needed > 0L && availableSpace(dir) < needed + FREE_SPACE_MARGIN) {
+        val needed = access.sourceSize(uri)
+        if (needed > 0L && access.availableSpace(dir) < needed + FREE_SPACE_MARGIN) {
             error(context.forAppLocale().getString(R.string.import_no_space))
         }
         onProgress(ImportProgress(scanning = true, currentName = name.ifBlank { null }))
         val job = coroutineContext[kotlinx.coroutines.Job]
         val extractor = ZipBookExtractor(
             destDir = dir,
-            freeSpace = { availableSpace(dir) },
+            freeSpace = { access.availableSpace(dir) },
             keepFreeBytes = FREE_SPACE_MARGIN,
             isAudio = ::isAudioName,
             skipPath = ::isJunkPath,
@@ -221,7 +220,7 @@ class AudioImporter(private val context: Context) {
         // разом із ним. Раніше дозвіл перевірявся для кожного дочірнього URI окремо,
         // той завжди відрізнявся від збереженого — і кожен файл копіювався
         // у сховище застосунку, хоча копіювати не було потреби.
-        val treePersisted = persist(treeUri)
+        val treePersisted = access.persist(treeUri)
         onProgress(ImportProgress(scanning = true))
         val rootId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
             ?: error(context.forAppLocale().getString(R.string.import_folder_failed))
@@ -302,7 +301,7 @@ class AudioImporter(private val context: Context) {
         treeUri: Uri,
         folderDocumentId: String? = null,
     ): List<RelinkMatcher.Candidate> = withContext(Dispatchers.IO) {
-        persist(treeUri)
+        access.persist(treeUri)
         val rootId = folderDocumentId
             ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
             ?: error(context.forAppLocale().getString(R.string.import_folder_failed))
@@ -326,14 +325,14 @@ class AudioImporter(private val context: Context) {
     }
 
     /** Зберегти дозвіл на дерево (для головних папок бібліотеки без миттєвого імпорту). */
-    fun takeTreePermission(treeUri: Uri): Boolean = persist(treeUri)
+    fun takeTreePermission(treeUri: Uri): Boolean = access.persist(treeUri)
 
     /**
      * Легкий перелік книг у дереві: імена тек і URI файлів, без MediaMetadataRetriever.
      * Для авто-скану «чи зʼявилися нові книги» на полиці.
      */
     suspend fun listBookCandidates(treeUri: Uri): List<LibraryBookCandidate> = withContext(Dispatchers.IO) {
-        persist(treeUri)
+        access.persist(treeUri)
         val rootId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
             ?: error(context.forAppLocale().getString(R.string.import_folder_failed))
         val audio = mutableListOf<TreeEntry>()
@@ -366,7 +365,7 @@ class AudioImporter(private val context: Context) {
         author: String,
         onProgress: (ImportProgress) -> Unit = {},
     ): ImportDraft = withContext(Dispatchers.IO) {
-        val treePersisted = persist(treeUri)
+        val treePersisted = access.persist(treeUri)
         onProgress(ImportProgress(scanning = true))
         val audio = mutableListOf<TreeEntry>()
         val images = mutableListOf<TreeEntry>()
@@ -514,7 +513,7 @@ class AudioImporter(private val context: Context) {
         cues: List<TreeEntry> = emptyList(),
     ): List<ImportedChapter> = coroutineScope {
         val gate = Semaphore(METADATA_PARALLELISM)
-        val grants = GrantSnapshot()
+        val grants = access.GrantSnapshot()
         // CUE читаємо один раз на теку, а не на кожен аудіофайл.
         val cueByDir = cues.groupBy { parentDir(it.relativePath) }
             .mapValues { (_, entries) -> entries.flatMap { readCueFiles(it) } }
@@ -524,9 +523,9 @@ class AudioImporter(private val context: Context) {
                 gate.withPermit {
                     coroutineContext.ensureActive()
                     val resolved = if (treePersisted) {
-                        ResolvedAudio(entry.uri)
+                        SourceAccess.ResolvedAudio(entry.uri)
                     } else {
-                        persistOrCopy(entry.uri, entry.name, grants)
+                        access.persistOrCopy(entry.uri, entry.name, grants)
                     }
                     resolved.copiedFile?.let { copied += it }
                     val dir = parentDir(entry.relativePath)
@@ -639,7 +638,7 @@ class AudioImporter(private val context: Context) {
     }
 
     private fun read(uri: Uri, knownName: String? = null): ImportedChapter? {
-        val name = knownName?.ifBlank { null } ?: displayName(uri) ?: return null
+        val name = knownName?.ifBlank { null } ?: access.displayName(uri) ?: return null
         if (!isAudioName(name) && !isAudioMime(uri)) return null
         val retriever = MediaMetadataRetriever()
         return try {
@@ -688,7 +687,7 @@ class AudioImporter(private val context: Context) {
         cueMarks: List<ChapterMark> = emptyList(),
     ): List<ImportedChapter> {
         val single = read(uri, knownName) ?: return emptyList()
-        val name = (knownName ?: displayName(uri)).orEmpty().lowercase()
+        val name = (knownName ?: access.displayName(uri)).orEmpty().lowercase()
         val ranges = when {
             name.endsWith(".m4b") || name.endsWith(".m4a") || name.endsWith(".mp4") ->
                 parseM4bChapters(uri, single.durationMs).ifEmpty { cueRanges(cueMarks, single.durationMs) }
@@ -762,180 +761,9 @@ class AudioImporter(private val context: Context) {
         }.onFailure { AppLog.w("parseM4bChapters: глави не розібрано", it) }.getOrDefault(emptyList())
     }
 
-    private data class ResolvedAudio(val uri: Uri, val copiedFile: File? = null)
-
-    /**
-     * Знімок постійних SAF-дозволів на час одного імпорту. `persistedUriPermissions` —
-     * IPC до системи, а раніше його читали двічі на кожен файл (persist + isPersisted):
-     * на архіві чи теці зі сотнями файлів це сотні зайвих викликів. Тепер список
-     * читається один раз, а нові дозволи дописуються локально. Доступ із кількох
-     * потоків (readChapters) серіалізовано.
-     */
-    private inner class GrantSnapshot {
-        private var readUris: MutableList<Uri>? = null
-        private var total = 0
-
-        @Synchronized
-        private fun ensureLoaded() {
-            if (readUris != null) return
-            val all = runCatching { context.contentResolver.persistedUriPermissions }
-                .getOrDefault(emptyList())
-            total = all.size
-            readUris = all.filter { it.isReadPermission }.map { it.uri }.toMutableList()
-        }
-
-        @Synchronized
-        fun count(): Int {
-            ensureLoaded()
-            return total
-        }
-
-        @Synchronized
-        fun hasRead(uri: Uri): Boolean {
-            ensureLoaded()
-            return readUris!!.any { it == uri }
-        }
-
-        /** Документ усередині збереженого дерева доступний разом із деревом. */
-        @Synchronized
-        fun coveredByTree(uri: Uri): Boolean {
-            ensureLoaded()
-            return readUris!!.any { belongsToTree(uri, it) }
-        }
-
-        @Synchronized
-        fun recordGranted(uri: Uri) {
-            ensureLoaded()
-            if (readUris!!.none { it == uri }) {
-                readUris!!.add(uri)
-                total++
-            }
-        }
-    }
-
-    private fun persistOrCopy(
-        uri: Uri,
-        originalName: String = "",
-        grants: GrantSnapshot = GrantSnapshot(),
-    ): ResolvedAudio {
-        // file:// постійного дозволу не має й не потребує. Раніше для кожного такого файла
-        // (а це всі розпаковані з ZIP) ішов виклик до системи, що кидав SecurityException,
-        // і в лог писався цілий стек: на архіві зі сотнею файлів — сотня зайвих викликів.
-        if (uri.scheme == "file") return ResolvedAudio(uri)
-        persist(uri, grants)
-        if (isPersisted(uri, grants)) return ResolvedAudio(uri)
-        return copyToLocal(uri, originalName)
-    }
-
-    private fun isPersisted(uri: Uri, grants: GrantSnapshot): Boolean {
-        if (grants.hasRead(uri)) return true
-        // Документ усередині збереженого дерева доступний разом із деревом,
-        // хоча його URI не збігається із записаним дозволом. Без цієї перевірки
-        // кожен такий файл дарма копіювався у сховище застосунку.
-        return grants.coveredByTree(uri)
-    }
-
-    private fun copyToLocal(uri: Uri, originalName: String): ResolvedAudio {
-        val rawName = originalName.ifBlank { displayName(uri) ?: "audio" }
-        // Розширення йде в ім'я файла: лишаємо лише латиницю й цифри та обмежуємо довжину.
-        val ext = rawName.substringAfterLast('.', "mp3").lowercase()
-            .filter { it in 'a'..'z' || it in '0'..'9' }
-            .take(8)
-            .ifBlank { "mp3" }
-        val stem = rawName.substringBeforeLast('.')
-            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            .take(60)
-            .ifBlank { "audio" }
-        val dir = File(context.filesDir, "imports").apply { mkdirs() }
-        // Файли з ACTION_SEND часто не дають постійного дозволу, тож їх доводиться копіювати.
-        // Аудіокнига буває на гігабайти: без цієї перевірки копіювання мовчки заповнювало
-        // сховище й падало посеред процесу, лишаючи по собі обрізаний файл.
-        val needed = sourceSize(uri)
-        if (needed > 0L && availableSpace(dir) < needed + FREE_SPACE_MARGIN) {
-            error(context.forAppLocale().getString(R.string.import_no_space))
-        }
-        val dest = File(dir, "${UUID.randomUUID()}_$stem.$ext")
-        try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                dest.outputStream().use { input.copyTo(it) }
-            } ?: error(context.forAppLocale().getString(R.string.import_file_failed))
-        } catch (e: Throwable) {
-            // Обрізаний файл гірший за його відсутність: він пройде як «розділ» і зламає книгу.
-            dest.delete()
-            throw e
-        }
-        return ResolvedAudio(dest.toUri(), dest)
-    }
-
     /** Назва глави з локалізованим запасним варіантом, коли ні метадані, ні імʼя файла не дали тексту. */
     private fun chapterTitleOrNumber(fileName: String, metaTitle: String?): String =
         prettyChapterTitle(fileName, metaTitle).ifBlank { context.forAppLocale().getString(R.string.chapter_word) }
-
-    /**
-     * Скільки місця реально доступно. StorageManager враховує кеш, який система готова
-     * звільнити, тому usableSpace тут — лише запасний варіант: інакше імпорт відмовляв би
-     * на пристрої, де місце є, просто зайняте чужими кешами.
-     */
-    private fun availableSpace(dir: File): Long = runCatching {
-        val storage = context.getSystemService(StorageManager::class.java)
-        val uuid = storage.getUuidForPath(dir)
-        storage.getAllocatableBytes(uuid)
-    }.getOrElse { dir.usableSpace }
-
-    /** Розмір джерела; 0 — невідомий (тоді перевірку місця пропускаємо). */
-    private fun sourceSize(uri: Uri): Long = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-            val idx = c.getColumnIndex(OpenableColumns.SIZE)
-            if (c.moveToFirst() && idx >= 0 && !c.isNull(idx)) return@runCatching c.getLong(idx)
-        }
-        context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }?.takeIf { it > 0 } ?: 0L
-    }.getOrDefault(0L)
-
-    /** true — дозвіл збережено, отже копіювати файл не потрібно. */
-    private fun persist(uri: Uri, grants: GrantSnapshot = GrantSnapshot()): Boolean {
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-        // Система тримає обмежену кількість постійних дозволів (128 до Android 11,
-        // 512 далі) і при переповненні мовчки відкликає найстаріші — тобто давно
-        // імпортовані книги раптом втрачали б файли. Біля межі нових дозволів не
-        // беремо: повертаємо false, і викликач копіює файл у памʼять застосунку.
-        // Старі дозволи не чіпаємо — не можна ризикувати доступом до наявних книг.
-        if (grants.hasRead(uri)) return true
-        val count = grants.count()
-        if (!persistedGrantsHaveRoom(count, android.os.Build.VERSION.SDK_INT)) {
-            AppLog.w("AudioImporter.persist: $count постійних дозволів, ліміт майже вичерпано — копіюємо файл")
-            return false
-        }
-        return runCatching {
-            context.contentResolver.takePersistableUriPermission(uri, flags)
-            // Виклик міг пройти без винятку, а дозвіл система не зберегла (провайдер без
-            // підтримки постійних дозволів): перевіряємо, що він справді з'явився, інакше
-            // викликач скопіює файл. Один IPC на новий дозвіл, не на кожен файл.
-            val present = context.contentResolver.persistedUriPermissions
-                .any { it.uri == uri && it.isReadPermission }
-            if (present) grants.recordGranted(uri) else AppLog.w("AudioImporter.persist: дозвіл не з'явився після take — копіюємо файл")
-            present
-        }.onFailure {
-            // Не помилка сама по собі: ACTION_SEND часто не дає постійного дозволу,
-            // і тоді файл доведеться копіювати. Але саме звідси ростуть скарги
-            // «книга зникла після перезавантаження», тож слід має лишатися.
-            AppLog.w("AudioImporter.persist: постійний дозвіл не видано", it)
-        }.getOrDefault(false)
-    }
-
-    private fun displayName(uri: Uri): String? {
-        runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) return c.getString(idx)
-                }
-            }
-        }
-        if (runCatching { DocumentsContract.isDocumentUri(context, uri) }.getOrDefault(false)) {
-            return runCatching { DocumentFile.fromSingleUri(context, uri)?.name }.getOrNull()
-        }
-        return uri.lastPathSegment
-    }
 
     /** Порожня тека й тека лише з непідтримуваними форматами — різні поради слухачу. */
     private fun emptyFolderMessage(onlyUnplayable: Boolean): String =
@@ -963,7 +791,7 @@ class AudioImporter(private val context: Context) {
         private const val METADATA_PARALLELISM = 4
 
         /** Запас понад розмір файла, щоб не заповнити сховище під нуль. */
-        private const val FREE_SPACE_MARGIN = 32L * 1024 * 1024
+        internal const val FREE_SPACE_MARGIN = 32L * 1024 * 1024
 
         private val AUDIO_EXT = setOf("mp3", "m4a", "m4b", "aac", "ogg", "opus", "flac", "wav", "mp4")
 

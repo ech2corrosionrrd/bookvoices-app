@@ -72,6 +72,24 @@ class PlaybackService : MediaLibraryService() {
         SupervisorJob() + Dispatchers.Main + ua.nichnyk.listen.crashSafeHandler("PlaybackService"),
     )
     private val db by lazy { ListenDatabase.get(this) }
+    private val browse = AutoBrowseTree(
+        context = this,
+        str = { id -> str(id) },
+        db = { db },
+        availability = { (application as? ListenApp)?.container?.availability },
+    )
+    private val headsetGestures = HeadsetGestures(
+        scope = scope,
+        player = { controlledPlayer },
+        doubleTapAction = { doubleTapAction },
+        tripleTapAction = { tripleTapAction },
+        addBookmark = { addBookmarkAtCurrentPosition() },
+    )
+    private val requests = PlaybackRequests(
+        db = { db },
+        browse = browse,
+        smartRewind = { smartRewindEnabled },
+    )
     /**
      * Єдиний власник `Equalizer` у процесі.
      *
@@ -142,10 +160,9 @@ class PlaybackService : MediaLibraryService() {
      */
     private var pausedByDisconnectAtMs: Long? = null
     private val monoAudioProcessor = MonoDownmixAudioProcessor()
+    private val levelerProcessor = LevelerAudioProcessor()
     private var doubleTapAction = ua.nichnyk.listen.data.HeadsetAction.NONE
     private var tripleTapAction = ua.nichnyk.listen.data.HeadsetAction.NONE
-    private var headsetClickCount = 0
-    private var headsetClickJob: kotlinx.coroutines.Job? = null
 
     /**
      * Коли відтворення останній раз зупинилося (elapsedRealtime).
@@ -309,7 +326,7 @@ class PlaybackService : MediaLibraryService() {
                 enableAudioTrackPlaybackParams: Boolean,
             ): androidx.media3.exoplayer.audio.AudioSink {
                 return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(monoAudioProcessor))
+                    .setAudioProcessors(arrayOf(monoAudioProcessor, levelerProcessor))
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setEnableFloatOutput(enableFloatOutput)
                     .build()
@@ -357,6 +374,7 @@ class PlaybackService : MediaLibraryService() {
                     proEntitled = it.isPro
                     player.skipSilenceEnabled = it.skipSilence
                     monoAudioProcessor.isDownmixEnabled = it.monoAudio
+                    levelerProcessor.isEnabled = it.levelVolume
                     if (volumeBoostEnabled != it.volumeBoost) {
                         volumeBoostEnabled = it.volumeBoost
                         applyVolumeBoost(it.volumeBoost)
@@ -421,12 +439,12 @@ class PlaybackService : MediaLibraryService() {
                 // Прапорці запиту повертаємо як були: за ними браузер розрізняє
                 // звичайний корінь і той, що просять для відновлення.
                 val rootParams = LibraryParams.Builder()
-                    .setExtras(listStyle())
+                    .setExtras(browse.listStyle())
                     .setRecent(params?.isRecent == true)
                     .setOffline(params?.isOffline == true)
                     .setSuggested(params?.isSuggested == true)
                     .build()
-                return Futures.immediateFuture(LibraryResult.ofItem(rootItem(), rootParams))
+                return Futures.immediateFuture(LibraryResult.ofItem(browse.rootItem(), rootParams))
             }
 
             override fun onGetChildren(
@@ -438,7 +456,7 @@ class PlaybackService : MediaLibraryService() {
                 params: LibraryParams?,
             ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
                 return coroutineFuture {
-                    val children = childrenOf(parentId)
+                    val children = browse.childrenOf(parentId)
                         ?: return@coroutineFuture LibraryResult.ofError<ImmutableList<MediaItem>>(
                             SessionError.ERROR_BAD_VALUE,
                         )
@@ -451,52 +469,7 @@ class PlaybackService : MediaLibraryService() {
                 browser: MediaSession.ControllerInfo,
                 mediaId: String,
             ): ListenableFuture<LibraryResult<MediaItem>> {
-                return coroutineFuture {
-                    if (mediaId == ROOT_ID) {
-                        return@coroutineFuture LibraryResult.ofItem(rootItem(), null)
-                    }
-                    // Рядок-пояснення теж мають описувати: Auto питає getItem по
-                    // тому, що вже показує, і без цієї гілки віддавали б помилку
-                    // на елемент, який самі ж і намалювали.
-                    if (mediaId.startsWith(EMPTY_PREFIX)) {
-                        return@coroutineFuture LibraryResult.ofItem(
-                            emptyItemFor(mediaId.removePrefix(EMPTY_PREFIX)),
-                            null,
-                        )
-                    }
-                    val category = categoryItem(mediaId)
-                    if (category != null) {
-                        return@coroutineFuture LibraryResult.ofItem(category, null)
-                    }
-                    val book = runCatching { db.library().getBook(mediaId) }.getOrNull()
-                    if (book != null) {
-                        // Саме bookItem, а не власна копія: інакше книга, яку
-                        // Auto питає поштучно, приходить без позначки
-                        // прослуханого й виглядає незачепленою.
-                        LibraryResult.ofItem(bookItem(book), null)
-                    } else {
-                        val bookForCh = runCatching { db.library().getBookForChapter(mediaId) }.getOrNull()
-                        val ch = bookForCh?.chapters?.find { it.id == mediaId }
-                        if (bookForCh != null && ch != null) {
-                            val item = MediaItem.Builder()
-                                .setMediaId(ch.id)
-                                .setUri(ch.uri.toUri())
-                                .setMediaMetadata(
-                                    browseChapterMetadata(
-                                        bookTitle = bookForCh.book.title,
-                                        author = bookForCh.book.author,
-                                        chapterTitle = ch.title,
-                                        artworkUri = CoverUris.artwork(applicationContext, bookForCh.book.coverPath),
-                                        extras = Bundle().apply { putString("book_id", bookForCh.book.id) },
-                                    )
-                                )
-                                .build()
-                            LibraryResult.ofItem(item, null)
-                        } else {
-                            LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
-                        }
-                    }
-                }
+                return coroutineFuture { browse.item(mediaId) }
             }
 
             // Перевизначаємо застарілу версію без isForPlayback: нова не гарантує те саме
@@ -509,7 +482,7 @@ class PlaybackService : MediaLibraryService() {
                 return coroutineFuture {
                     // Без втрачених книг: «продовжити» на книзі без файлів — це помилка
                     // відтворення просто з кнопки гарнітури.
-                    val books = withoutGoneBooks(db.library().getAllBooks())
+                    val books = browse.withoutGoneBooks(db.library().getAllBooks())
                     // Те саме правило, що й у PlayerManager при старті застосунку
                     // (pickResumeBook): збережений lastBookId, якщо книга не
                     // дослухана, інакше найсвіжіша недослухана. Дослухану книгу
@@ -520,7 +493,7 @@ class PlaybackService : MediaLibraryService() {
                     }.getOrNull()
                     val lastBook = pickResumeBook(books, preferredId)
 
-                    val request = lastBook?.let { fromStoredPosition(it) }
+                    val request = lastBook?.let { requests.fromStoredPosition(it) }
                         ?: throw IllegalStateException("No books available")
                     applyStartSpeed(request)
 
@@ -539,7 +512,7 @@ class PlaybackService : MediaLibraryService() {
                 params: LibraryParams?,
             ): ListenableFuture<LibraryResult<Void>> {
                 return coroutineFuture {
-                    session.notifySearchResultChanged(browser, query, booksMatching(query).size, params)
+                    session.notifySearchResultChanged(browser, query, requests.booksMatching(query).size, params)
                     LibraryResult.ofVoid(params)
                 }
             }
@@ -553,7 +526,7 @@ class PlaybackService : MediaLibraryService() {
                 params: LibraryParams?,
             ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
                 return coroutineFuture {
-                    val items = booksMatching(query).map { bookItem(it) }.page(page, pageSize)
+                    val items = requests.booksMatching(query).map { browse.bookItem(it) }.page(page, pageSize)
                     LibraryResult.ofItemList(ImmutableList.copyOf(items), params)
                 }
             }
@@ -577,7 +550,7 @@ class PlaybackService : MediaLibraryService() {
                         expanded.add(item)
                         continue
                     }
-                    val request = resolvePlaybackRequest(item)
+                    val request = requests.resolve(item)
                     if (request == null) {
                         expanded.add(item)
                         continue
@@ -653,7 +626,7 @@ class PlaybackService : MediaLibraryService() {
                 controllerInfo: MediaSession.ControllerInfo,
                 intent: Intent,
             ): Boolean {
-                if (!headsetGesturesEnabled()) {
+                if (!headsetGestures.enabled()) {
                     return super.onMediaButtonEvent(session, controllerInfo, intent)
                 }
                 val keyEvent = androidx.core.content.IntentCompat.getParcelableExtra(
@@ -666,7 +639,7 @@ class PlaybackService : MediaLibraryService() {
                         android.view.KeyEvent.KEYCODE_HEADSETHOOK,
                         android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
                         -> {
-                            handleHeadsetClick()
+                            headsetGestures.onClick()
                             return true
                         }
                     }
@@ -833,7 +806,7 @@ class PlaybackService : MediaLibraryService() {
     private fun browseSignature(
         books: List<ua.nichnyk.listen.data.BookWithChapters>,
     ): List<List<Any>> = books.map { b ->
-        val (status, progress) = completionOf(b)
+        val (status, progress) = browse.completionOf(b)
         listOf(
             b.book.id,
             b.book.title,
@@ -869,58 +842,6 @@ class PlaybackService : MediaLibraryService() {
      */
     private val controlledPlayer: androidx.media3.common.Player
         get() = sessionPlayer ?: player
-
-    private fun headsetGesturesEnabled(): Boolean =
-        doubleTapAction != ua.nichnyk.listen.data.HeadsetAction.NONE ||
-            tripleTapAction != ua.nichnyk.listen.data.HeadsetAction.NONE
-
-    private fun handleHeadsetClick() {
-        headsetClickCount++
-        headsetClickJob?.cancel()
-        headsetClickJob = scope.launch {
-            // Скасування наступним тапом має лишити лічильник як є — тому
-            // обнуляємо його лише після того, як дія справді виконалася.
-            kotlinx.coroutines.delay(HEADSET_MULTI_TAP_WINDOW_MS)
-            val taps = headsetClickCount
-            headsetClickCount = 0
-            when (taps) {
-                1 -> togglePlayPause()
-                2 -> executeHeadsetAction(doubleTapAction)
-                else -> executeHeadsetAction(tripleTapAction)
-            }
-        }
-    }
-
-    /**
-     * Те саме, що робить media3, коли ми не перехоплюємо медіакнопку.
-     *
-     * Своє «isPlaying ? pause : play» виглядає еквівалентним, але ним не є:
-     * у STATE_IDLE (після помилки відтворення) воно кличе play() без
-     * prepare(), і кнопка мовчки нічого не робить; у STATE_ENDED не
-     * перезапускає книгу; а під час буферизації, коли isPlaying ще false, а
-     * playWhenReady вже true, — вмикає замість того, щоб поставити на паузу.
-     */
-    private fun togglePlayPause() {
-        androidx.media3.common.util.Util.handlePlayPauseButtonAction(controlledPlayer)
-    }
-
-    private fun executeHeadsetAction(action: ua.nichnyk.listen.data.HeadsetAction) {
-        when (action) {
-            ua.nichnyk.listen.data.HeadsetAction.NONE -> Unit
-            ua.nichnyk.listen.data.HeadsetAction.PLAY_PAUSE -> togglePlayPause()
-            // Через controlledPlayer: крок береться з налаштувань, а не з
-            // конструктора ExoPlayer. Див. коментар до controlledPlayer.
-            ua.nichnyk.listen.data.HeadsetAction.FORWARD -> controlledPlayer.seekForward()
-            ua.nichnyk.listen.data.HeadsetAction.REWIND -> controlledPlayer.seekBack()
-            ua.nichnyk.listen.data.HeadsetAction.NEXT_CHAPTER -> {
-                if (controlledPlayer.hasNextMediaItem()) controlledPlayer.seekToNextMediaItem()
-            }
-            ua.nichnyk.listen.data.HeadsetAction.PREVIOUS_CHAPTER -> {
-                if (controlledPlayer.hasPreviousMediaItem()) controlledPlayer.seekToPreviousMediaItem()
-            }
-            ua.nichnyk.listen.data.HeadsetAction.BOOKMARK -> addBookmarkAtCurrentPosition()
-        }
-    }
 
     /**
      * [confirm] — тост «Закладку збережено» для кнопки зі шторки й Auto: без
@@ -1025,335 +946,6 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    // --- дерево для Android Auto -------------------------------------------
-
-    /**
-     * Сторінка списку.
-     *
-     * Auto запитує вміст вузла порціями, і до цього ми ці параметри ігнорували:
-     * полиця на кількасот книг їхала одним Binder-пакетом, тобто прямою дорогою
-     * до TransactionTooLargeException у машині, де відлагодити це найважче.
-     */
-    private fun <T> List<T>.page(page: Int, pageSize: Int): List<T> = pageOf(page, pageSize)
-
-    private fun rootItem(): MediaItem =
-        browsableItem(ROOT_ID, str(R.string.app_name), listStyle())
-
-    /**
-     * Як Auto малює **вміст** цього вузла: списком чи сіткою.
-     *
-     * Ключ ставиться на батьківському елементі, а не на дітях, і стосується
-     * саме дітей. Книга водночас `isBrowsable` і `isPlayable`, тож у сітку її
-     * відправляє BROWSABLE-підказка — PLAYABLE тут керує лише главами.
-     */
-    private fun contentStyle(browsable: Int, playable: Int): Bundle = Bundle().apply {
-        putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, browsable)
-        putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, playable)
-    }
-
-    /** Вузол із книгами: обкладинки — це те, за чим книгу впізнають за кермом. */
-    private fun bookGridStyle(): Bundle = contentStyle(
-        browsable = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM,
-        playable = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM,
-    )
-
-    /** Вузол з назвами (категорії, автори): картинок немає, сітка була б порожньою. */
-    private fun listStyle(): Bundle = contentStyle(
-        browsable = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM,
-        playable = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM,
-    )
-
-    private fun browsableItem(id: String, title: String, childStyle: Bundle? = null): MediaItem =
-        MediaItem.Builder()
-            .setMediaId(id)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(title)
-                    .setIsBrowsable(true)
-                    .setIsPlayable(false)
-                    .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_AUDIO_BOOKS)
-                    .setExtras(childStyle)
-                    .build(),
-            )
-            .build()
-
-    /**
-     * Пояснення замість порожнього екрана.
-     *
-     * Ні `isBrowsable`, ні `isPlayable`: Auto показує такий рядок неактивним і
-     * нікуди по ньому не веде. Порожній вузол без цього виглядає як збій
-     * застосунку — а полиця буває порожня цілком законно, доки книги не додали
-     * з телефона.
-     */
-    private fun emptyItem(id: String, text: String): MediaItem = MediaItem.Builder()
-        .setMediaId(id)
-        .setMediaMetadata(
-            MediaMetadata.Builder()
-                .setTitle(text)
-                .setIsBrowsable(false)
-                .setIsPlayable(false)
-                .build(),
-        )
-        .build()
-
-    /**
-     * Рядок-пояснення для конкретного вузла.
-     *
-     * Ідентифікатор несе в собі вузол, якому рядок належить, — і не лише щоб
-     * три різні пояснення не ділили один id у кеші браузера: за ним [onGetItem]
-     * відтворює той самий рядок, коли Auto питає про нього окремо.
-     */
-    private fun emptyItemFor(parentId: String): MediaItem = emptyItem(
-        EMPTY_PREFIX + parentId,
-        when (parentId) {
-            CONTINUE_ID -> str(R.string.auto_nothing_started)
-            AUTHORS_ID -> str(R.string.auto_no_authors)
-            else -> str(R.string.auto_empty_library)
-        },
-    )
-
-    /**
-     * Позначка «де я зупинився»: статус і відсоток разом, а не поодинці.
-     *
-     * Відсоток веде за статусом навмисно. У дослуханої книги позиція зазвичай
-     * скинута на нуль, тож збережений дріб дав би «прослухано 0 %» під
-     * позначкою «дослухано» — рівно та розбіжність, від якої мала захищати
-     * спільна формула.
-     */
-    private fun completionOf(book: ua.nichnyk.listen.data.BookWithChapters): Pair<Int, Double> =
-        when {
-            book.book.completed ->
-                MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_FULLY_PLAYED to 1.0
-
-            book.book.lastPlayedAt == null ->
-                MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_NOT_PLAYED to 0.0
-
-            else -> MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_PARTIALLY_PLAYED to
-                book.progress().toDouble()
-        }
-
-    /**
-     * Картка книги з позначкою прослуханого.
-     *
-     * `COMPLETION_STATUS` малює в Auto смужку під карткою, а `..._PERCENTAGE`
-     * задає її заповнення. Без них усі книги в машині виглядають однаково
-     * незачепленими — тобто найпотрібніша за кермом підказка «де я зупинився»
-     * зникає саме там, де читати назви ніколи.
-     */
-    private fun bookItem(book: ua.nichnyk.listen.data.BookWithChapters): MediaItem {
-        val (status, progress) = completionOf(book)
-        val percent = (progress * 100).toInt().coerceIn(0, 100)
-        // Android Auto 17.6 у списковому режимі кореневих вкладок не малює смужку
-        // EXTRAS_KEY_COMPLETION_PERCENTAGE, тому для початих книг дублюємо відсоток у підзаголовок.
-        val subtitle = when {
-            status == MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_PARTIALLY_PLAYED && percent > 0 ->
-                if (book.book.author.isNotBlank()) "${book.book.author} · $percent%" else "$percent%"
-            else -> book.book.author
-        }
-        val extras = Bundle().apply {
-            putInt(MediaConstants.EXTRAS_KEY_COMPLETION_STATUS, status)
-            // Дробове, 0..1. Auto читає його лише при PARTIALLY_PLAYED, але
-            // кладемо завжди — див. [completionOf].
-            putDouble(MediaConstants.EXTRAS_KEY_COMPLETION_PERCENTAGE, progress)
-            // Глави книги — список, а не сітка: у них немає власних обкладинок.
-            putAll(listStyle())
-        }
-        return MediaItem.Builder()
-            .setMediaId(book.book.id)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(book.book.title)
-                    .setDisplayTitle(book.book.title)
-                    .setArtist(book.book.author)
-                    .setSubtitle(subtitle)
-                    .setIsPlayable(true)
-                    .setIsBrowsable(true)
-                    .setArtworkUri(CoverUris.artwork(applicationContext, book.book.coverPath))
-                    .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
-                    .setExtras(extras)
-                    .build(),
-            )
-            .build()
-    }
-
-    /** Опис вузла-категорії; null — це не категорія. */
-    private fun categoryItem(mediaId: String): MediaItem? = when {
-        mediaId == CONTINUE_ID ->
-            browsableItem(mediaId, str(R.string.auto_continue), bookGridStyle())
-        mediaId == ALL_BOOKS_ID ->
-            browsableItem(mediaId, str(R.string.auto_all_books), bookGridStyle())
-        mediaId == AUTHORS_ID ->
-            browsableItem(mediaId, str(R.string.auto_authors), listStyle())
-        mediaId.startsWith(AUTHOR_PREFIX) ->
-            browsableItem(mediaId, mediaId.removePrefix(AUTHOR_PREFIX), bookGridStyle())
-        else -> null
-    }
-
-    /**
-     * Книги, від яких не лишилося жодного відкритого файла, в машині не показуємо:
-     * за кермом тап по такій нічого не вмикає, а виправити це можна лише з телефона
-     * (там вона підписана «Файли відсутні» й веде на перепривʼязку теки).
-     * Книга з частково втраченими файлами лишається — решту розділів слухати можна.
-     *
-     * Перевірка доступності йде через [AvailabilityCache] контейнера, тобто не частіше
-     * ніж раз на хвилину для того самого набору файлів. Із голим `inaccessibleUris`
-     * кожен вхід у вузол коштував секунди на великій полиці.
-     */
-    private suspend fun withoutGoneBooks(
-        books: List<ua.nichnyk.listen.data.BookWithChapters>,
-        skip: Boolean = false,
-    ): List<ua.nichnyk.listen.data.BookWithChapters> {
-        val availability = (application as? ListenApp)?.container?.availability
-        if (skip || availability == null || books.isEmpty()) return books
-        val gone = runCatching {
-            availability.inaccessible(books.flatMap { b -> b.chapters.map { it.uri } })
-        }.getOrDefault(emptySet())
-        return books.withoutGone(gone)
-    }
-
-    /**
-     * Вміст вузла. null означає «такого вузла немає».
-     *
-     * Корінь більше не є пласким списком усіх книг: у машині гортати кількасот
-     * карток однією стрічкою неможливо, а «Слухаю» — це те, заради чого плеєр
-     * узагалі відкривають за кермом.
-     */
-    private suspend fun childrenOf(parentId: String): List<MediaItem>? {
-        // Корінь і вузол самої книги списку книг не показують, тож перевірки не потребують:
-        // першому екрану в машині секунда очікування ні до чого.
-        val listsBooks = parentId == CONTINUE_ID || parentId == ALL_BOOKS_ID ||
-            parentId == AUTHORS_ID || parentId.startsWith(AUTHOR_PREFIX)
-        val library = withoutGoneBooks(
-            runCatching { db.library().getAllBooks() }.getOrDefault(emptyList()),
-            skip = !listsBooks,
-        )
-        return when {
-            // Порожня полиця: показувати три категорії, кожна з яких нікуди не
-            // веде, — гірше, ніж один зрозумілий рядок. Книги додаються з
-            // телефона, і за кермом із цим усе одно нічого не вдієш.
-            library.isEmpty() && parentId == ROOT_ID ->
-                listOf(emptyItemFor(ROOT_ID))
-
-            parentId == ROOT_ID -> listOf(
-                browsableItem(CONTINUE_ID, str(R.string.auto_continue), bookGridStyle()),
-                browsableItem(ALL_BOOKS_ID, str(R.string.auto_all_books), bookGridStyle()),
-                browsableItem(AUTHORS_ID, str(R.string.auto_authors), listStyle()),
-            )
-
-            parentId == CONTINUE_ID -> library
-                .filter { it.book.lastPlayedAt != null && !it.book.completed }
-                .map { bookItem(it) }
-                .ifEmpty { listOf(emptyItemFor(CONTINUE_ID)) }
-
-            // Порожній рядок потрібен і тут, хоча з кореня в порожній вузол не
-            // зайти: Auto відновлює стек перегляду з кешу й питає вміст вузла
-            // напряму, тобто повз корінь.
-            parentId == ALL_BOOKS_ID -> library
-                .map { bookItem(it) }
-                .ifEmpty { listOf(emptyItemFor(ALL_BOOKS_ID)) }
-
-            parentId == AUTHORS_ID -> library
-                .map { it.book.author }
-                .filter { it.isNotBlank() }
-                .distinct()
-                .sorted()
-                .map { browsableItem(AUTHOR_PREFIX + it, it, bookGridStyle()) }
-                .ifEmpty { listOf(emptyItemFor(AUTHORS_ID)) }
-
-            parentId.startsWith(AUTHOR_PREFIX) -> {
-                val author = parentId.removePrefix(AUTHOR_PREFIX)
-                library.filter { it.book.author == author }
-                    .map { bookItem(it) }
-                    .ifEmpty { listOf(emptyItemFor(parentId)) }
-            }
-
-            else -> {
-                val book = runCatching { db.library().getBook(parentId) }.getOrNull() ?: return null
-                chapterItems(book)
-            }
-        }
-    }
-
-    /**
-     * Обрізання глави, що живе всередині одного файла (m4b з розділами).
-     *
-     * Раніше цей блок був виписаний у чотирьох місцях поспіль — у списку глав,
-     * у двох гілках додавання до черги й у відновленні після перезапуску.
-     * Пропустити його в одному з них означало б книгу, яка на цьому шляху грає
-     * файл цілком замість однієї глави, і помітно це лише на m4b.
-     */
-    private fun MediaItem.Builder.withChapterClipping(ch: ChapterEntity): MediaItem.Builder {
-        if (ch.startMs > 0L || ch.endMs > ch.startMs) {
-            val clip = MediaItem.ClippingConfiguration.Builder()
-                .setStartPositionMs(ch.startMs.coerceAtLeast(0L))
-            if (ch.endMs > ch.startMs) {
-                clip.setEndPositionMs(ch.endMs)
-            }
-            setClippingConfiguration(clip.build())
-        }
-        return this
-    }
-
-    private fun chapterExtras(book: ua.nichnyk.listen.data.BookWithChapters): Bundle =
-        Bundle().apply { putString("book_id", book.book.id) }
-
-    /**
-     * Глави книги для **перегляду**: зверху назва глави.
-     *
-     * Відрізняється від [playbackQueue] навмисно. У списку глав людина шукає
-     * главу, і книга повторювалася б у кожному рядку; у черзі й на шторці
-     * зверху має бути те, що слухають, — книга.
-     */
-    private fun chapterItems(book: ua.nichnyk.listen.data.BookWithChapters): List<MediaItem> {
-        val extras = chapterExtras(book)
-        return book.chapters.sortedBy { it.index }.map { ch ->
-            MediaItem.Builder()
-                .setMediaId(ch.id)
-                .setUri(ch.uri.toUri())
-                .setMediaMetadata(
-                    browseChapterMetadata(
-                        bookTitle = book.book.title,
-                        author = book.book.author,
-                        chapterTitle = ch.title,
-                        artworkUri = CoverUris.artwork(applicationContext, book.book.coverPath),
-                        extras = extras,
-                    ),
-                )
-                .withChapterClipping(ch)
-                .build()
-        }
-    }
-
-    /** Книга як черга відтворення: зверху назва книги, під нею — глава. */
-    private fun playbackQueue(book: ua.nichnyk.listen.data.BookWithChapters): List<MediaItem> {
-        val extras = chapterExtras(book)
-        return book.chapters.sortedBy { it.index }.map { ch ->
-            MediaItem.Builder()
-                .setMediaId(ch.id)
-                .setUri(ch.uri.toUri())
-                .setMediaMetadata(
-                    queueChapterMetadata(
-                        bookTitle = book.book.title,
-                        author = book.book.author,
-                        chapterTitle = ch.title,
-                        artworkUri = CoverUris.artwork(applicationContext, book.book.coverPath),
-                        extras = extras,
-                    ),
-                )
-                .withChapterClipping(ch)
-                .build()
-        }
-    }
-
-    /** Черга плюс місце, з якого її вмикати. */
-    private data class PlaybackRequest(
-        val items: List<MediaItem>,
-        val startIndex: Int,
-        val startPositionMs: Long,
-        /** Швидкість, яку книга обрала сама; `null` — іде значення з налаштувань. */
-        val bookSpeed: Float? = null,
-    )
-
     /**
      * Швидкість для книги, яку вмикають із шторки, Auto чи голосом.
      *
@@ -1370,112 +962,6 @@ class PlaybackService : MediaLibraryService() {
             player.playbackParameters = androidx.media3.common.PlaybackParameters(speed, pitch)
         }
     }
-
-    /** Книги, що збігаються із запитом. Спільне для браузера й для голосу. */
-    private suspend fun booksMatching(query: String): List<ua.nichnyk.listen.data.BookWithChapters> {
-        val books = withoutGoneBooks(runCatching { db.library().getAllBooks() }.getOrDefault(emptyList()))
-        if (query.isBlank()) return books
-        // Ті самі три поля, що й у пошуку на полиці (ShelfQuery.filter): без
-        // серії голосовий запит назвою циклу не знаходив у машині нічого.
-        // Той самий SearchText, що й на полиці: голос у машині не можна «переписати», тож
-        // «все» має знаходити «Всё», а «кобзар шевченко» — книгу за назвою й автором.
-        return books.filter { b ->
-            ua.nichnyk.listen.data.SearchText.matches(query, b.book.title, b.book.author, b.book.series)
-        }
-    }
-
-    /**
-     * Що саме просить контролер увімкнути — і з якого місця.
-     *
-     * Три різні шляхи приходять сюди одним: тап по книзі в браузері Auto, тап
-     * по конкретній главі та голосове «увімкни таку-то книгу». Останнє media3
-     * доставляє як елемент з **порожнім** ідентифікатором і запитом у
-     * requestMetadata.searchQuery; доти він не впізнавався ніяк, і в чергу
-     * лягав елемент без URI — тобто голосовий пошук мовчки не грав.
-     *
-     * Місце старту різне й теж навмисно:
-     *
-     * - книга — зі збереженої позиції, інакше картка обіцяє «прослухано 60 %»,
-     *   а натискання відкидає слухача на початок першої глави;
-     * - конкретна глава — з її початку, як робить jumpToChapter на телефоні:
-     *   людина вибрала главу, а не «продовжити».
-     */
-    private suspend fun resolvePlaybackRequest(item: MediaItem): PlaybackRequest? {
-        val dao = db.library()
-
-        val book = runCatching { dao.getBook(item.mediaId) }.getOrNull()
-        if (book != null) return fromStoredPosition(book)
-
-        val byChapter = runCatching { dao.getBookForChapter(item.mediaId) }.getOrNull()
-        if (byChapter != null) {
-            val items = playbackQueue(byChapter)
-            val index = items.indexOfFirst { it.mediaId == item.mediaId }
-            if (index >= 0) return PlaybackRequest(items, index, 0L, speedOf(byChapter))
-        }
-
-        // playFromUri: ідентифікатора немає зовсім, а сам файл лежить у
-        // requestMetadata. Без цієї гілки такий запит клав у чергу елемент без
-        // URI — тобто мовчав.
-        val mediaUri = item.requestMetadata.mediaUri?.toString()
-        if (mediaUri != null) {
-            val all = runCatching { dao.getAllBooks() }.getOrDefault(emptyList())
-            for (b in all) {
-                val index = b.chapters.sortedBy { it.index }.indexOfFirst { it.uri == mediaUri }
-                if (index >= 0) return PlaybackRequest(playbackQueue(b), index, 0L, speedOf(b))
-            }
-        }
-
-        // Порожній запит — це голе «увімкни» без назви, і Assistant надсилає
-        // саме його. booksMatching на порожньому віддає всю полицю в порядку
-        // getAllBooks, тобто останню слухану першою: та сама книга, яку віддає
-        // відновлення після перезапуску. Тому перевірка на null, а не на blank.
-        val query = item.requestMetadata.searchQuery
-        if (query != null) {
-            val match = booksMatching(query).firstOrNull { it.chapters.isNotEmpty() }
-            if (match != null) return fromStoredPosition(match)
-        }
-
-        return null
-    }
-
-    /**
-     * Книга з місця, де слухача перервали минулого разу.
-     *
-     * Дослухана книга — окремий випадок, і арбітраж тут той самий, що на
-     * телефоні ([replayTarget] у PlayerManager.play). Її збережене місце — це
-     * остання секунда останньої глави, бо саме так її записує кінець
-     * відтворення. Без цього тап по книзі з позначкою «дослухано» давав у
-     * машині секунду звуку й одразу кінець.
-     */
-    private fun fromStoredPosition(
-        book: ua.nichnyk.listen.data.BookWithChapters,
-    ): PlaybackRequest? {
-        val items = playbackQueue(book)
-        if (items.isEmpty()) return null
-        val (chapter, position) = replayTarget(
-            completed = book.book.completed,
-            requestedChapter = book.book.currentChapterIndex,
-            requestedPositionMs = book.book.positionMs,
-            savedChapter = book.book.currentChapterIndex,
-            savedPositionMs = book.book.positionMs,
-        )
-        // Розумний відкат: збережене місце — це там, де зупинилися, а не де слухач
-        // «увійде» в текст. Дослухану книгу (старт з початку) не чіпаємо.
-        val startPosition = if (smartRewindEnabled && !book.book.completed) {
-            SmartRewindLogic.applyToPosition(book.book.lastPlayedAt, position)
-        } else {
-            position
-        }
-        return PlaybackRequest(
-            items = items,
-            startIndex = chapter.coerceIn(0, items.size - 1),
-            startPositionMs = startPosition.coerceAtLeast(0L),
-            bookSpeed = speedOf(book),
-        )
-    }
-
-    private fun speedOf(book: ua.nichnyk.listen.data.BookWithChapters): Float? =
-        bookChosenSpeed(book.book.playbackSpeed, book.book.lastPlayedAt)
 
     private fun isTrustedController(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean {
         if (controller.uid == android.os.Process.myUid()) return true
@@ -1565,6 +1051,7 @@ class PlaybackService : MediaLibraryService() {
                         durationHint = book.book.durationMs,
                         speed = speed,
                         completed = null,
+                        now = System.currentTimeMillis(),
                     )
                 }.onFailure { AppLog.w("PlaybackService: остання позиція не збереглася", it) }
             }

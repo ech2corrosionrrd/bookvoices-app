@@ -33,6 +33,7 @@ class BookDetailViewModel(
     private val player: PlayerManager,
     private val prefs: UserPrefs,
     private val bookId: String,
+    splitter: ua.nichnyk.listen.data.ChapterSplitter,
 ) : ViewModel() {
     /** Список персонажів — Pro-фіча; межу тримає UserPrefs, тут лише читаємо. */
     val isPro = prefs.settings
@@ -49,6 +50,16 @@ class BookDetailViewModel(
 
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
+
+    /** Автоглави за паузами (Pro): аналіз, попередній перегляд, застосування й скидання. */
+    private val autoChapters = AutoChaptersController(app, viewModelScope, bookId, prefs, player, splitter, _messages)
+    val autoChaptersUi = autoChapters.ui
+    fun startAutoChapters(book: ua.nichnyk.listen.data.BookWithChapters) = autoChapters.start(book)
+    fun setAutoChaptersParams(p: ua.nichnyk.listen.data.AutoChaptersParams) = autoChapters.setParams(p)
+    fun applyAutoChapters() = autoChapters.apply()
+    fun dismissAutoChapters() = autoChapters.dismiss()
+    fun resetAutoChapters() = autoChapters.reset()
+    fun canResetChapters(): Boolean = autoChapters.canReset()
 
     /** Скільки глав зараз не відкриваються: > 0 — книзі потрібна перепривʼязка. */
     private val _missingFiles = MutableStateFlow(0)
