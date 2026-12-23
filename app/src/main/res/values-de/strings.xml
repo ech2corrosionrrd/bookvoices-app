@@ -29,7 +29,7 @@
     <string name="resume_section">Weiterhören</string>
     <string name="add_book">Hörbuch hinzufügen</string>
     <string name="select_files">Dateien auswählen</string>
-    <string name="folder_chapters">Ordner mit Kapiteln</string>
+    <string name="folder_chapters">Ordner auswählen</string>
     <string name="demo_chapter">Demo-Kapitel</string>
     <string name="rename_dialog_title">Buch bearbeiten</string>
     <string name="rename_book">Umbenennen</string>
@@ -41,8 +41,13 @@
     <string name="delete">Löschen</string>
     <string name="delete_book_confirm">Buch aus dem Regal entfernen?</string>
     <string name="empty_shelf_title">Das Regal ist leer</string>
-    <string name="empty_shelf_subtitle">Fügen Sie Hörbücher aus dem Speicher hinzu oder testen Sie das Demo-Kapitel</string>
-    <string name="empty_shelf_tip">Tipp: Wähle einen Ordner. Ein Ordner mit Audiodateien wird zu einem Buch, ein Ordner voller Ordner zu mehreren. Nenne ihn „Autor - Titel“, dann wird der Autor automatisch eingetragen.</string>
+    <string name="empty_shelf_subtitle">Wählen Sie einen Ordner mit Ihren Hörbüchern. Die Dateien bleiben, wo sie sind.</string>
+    <string name="empty_shelf_tip">Ein Ordner mit Audiodateien wird zu einem Buch, ein Ordner voller Ordner zu mehreren. Ganze Bücher in einzelnen Dateien, etwa m4b, werden getrennt hinzugefügt. Nennen Sie den Ordner „Autor - Titel“, dann wird der Autor automatisch eingetragen.</string>
+    <string name="import_download_hint">Den Ordner „Download“ selbst gibt Android nicht frei: Wählen Sie einen Ordner darin oder einzelne Dateien.</string>
+    <string name="watch_folder_title">In diesem Ordner nach neuen Büchern suchen?</string>
+    <string name="watch_folder_body">Wenn neue Bücher darin auftauchen, bietet BookVoices an, sie ins Regal zu stellen. Das können Sie in den Einstellungen ändern.</string>
+    <string name="watch_folder_yes">Suchen</string>
+    <string name="watch_folder_no">Nicht jetzt</string>
     <string name="stats_week_title">ZEIT DIESE WOCHE</string>
     <string name="stats_today_title">HEUTE</string>
     <string name="stats_read_title">GEHÖRT</string>
@@ -502,7 +507,7 @@
     <string name="auto_chapters_min_pause">Kürzeste Pause</string>
     <string name="auto_chapters_min_chapter">Kürzestes Kapitel</string>
     <string name="auto_chapters_result">Kapitel: %1$d · von %2$s bis %3$s</string>
-    <string name="auto_chapters_none">Keine ausreichend langen Pausen gefunden. Versuche eine kürzere Pause oder ein kürzeres Kapitel.</string>
+    <string name="auto_chapters_none">Keine ausreichend langen Pausen gefunden. Versuchen Sie es mit einer kürzeren Pause oder einem kürzeren Kapitel.</string>
     <string name="auto_chapters_apply">In Kapitel teilen</string>
     <string name="auto_chapters_reset">Ursprüngliche Kapitel wiederherstellen</string>
     <string name="auto_chapters_done">Buch in %1$d Kapitel geteilt</string>

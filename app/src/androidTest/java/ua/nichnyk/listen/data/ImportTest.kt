@@ -205,6 +205,37 @@ class ImportTest {
         assertEquals(listOf("01"), book.chapters.map { it.title })
     }
 
+    /** Дві цілі книги, вибрані разом, — дві книги на полиці, а не одна з двома главами. */
+    @Test
+    fun wholeBooksSelectedTogetherBecomeSeparateBooks() = runBlocking {
+        val uris = listOf(
+            TestAudio.writeLongMp3(File(workDir, "a.mp3"), 21, "Dracula", "Bram Stoker").toUri(),
+            TestAudio.writeLongMp3(File(workDir, "b.mp3"), 21, "Emma", "Jane Austen").toUri(),
+        )
+
+        val outcome = repo.importUris(uris)
+
+        assertEquals(setOf("Dracula" to "Bram Stoker", "Emma" to "Jane Austen"), outcome.imported.map { it.title to it.author }.toSet())
+        assertTrue(outcome.imported.all { db.library().getBook(it.id)!!.chapters.size == 1 })
+    }
+
+    /** Ті самі файли, долиті в наявну книгу, — її нові глави: тут ділити не можна. */
+    @Test
+    fun wholeBooksAppendedToBookStayItsChapters() = runBlocking {
+        val id = repo.importUris(listOf(wav("01.wav"))).single!!.id
+        val added = repo.appendUrisToBook(
+            id,
+            listOf(
+                TestAudio.writeLongMp3(File(workDir, "a.mp3"), 21, "Dracula", "Bram Stoker").toUri(),
+                TestAudio.writeLongMp3(File(workDir, "b.mp3"), 21, "Emma", "Jane Austen").toUri(),
+            ),
+        )
+
+        assertEquals(2, added)
+        assertEquals(3, db.library().getBook(id)!!.chapters.size)
+        assertEquals(1, db.library().getAllBooks().size)
+    }
+
     /**
      * Файли названі за змістом, а не за номерами: за алфавітом книга пішла б у хибному
      * порядку. Справжній порядок — номер доріжки в тегу, і читається він системою.

@@ -95,6 +95,32 @@ object TestAudio {
         return file
     }
 
+    /**
+     * Довгий mp3 з альбомом (TALB) і автором (TPE1). 32 кбіт/с, 104 байти на кадр: інакше
+     * книга на 21 хвилину важила б 20 МБ.
+     */
+    fun writeLongMp3(file: File, minutes: Int, album: String, artist: String): File {
+        file.parentFile?.mkdirs()
+        fun frame(id: String, text: String): ByteArray {
+            val body = byteArrayOf(0) + text.toByteArray(Charsets.ISO_8859_1)
+            return id.toByteArray(Charsets.ISO_8859_1) + ByteBuffer.allocate(4).putInt(body.size).array() +
+                byteArrayOf(0, 0) + body
+        }
+        val frames = frame("TALB", album) + frame("TPE1", artist)
+        val header = "ID3".toByteArray() + byteArrayOf(3, 0, 0, 0, 0, (frames.size shr 7).toByte(), (frames.size and 0x7F).toByte())
+        val silence = ByteArray(104).also {
+            it[0] = 0xFF.toByte()
+            it[1] = 0xFB.toByte()
+            it[2] = 0x10
+        }
+        file.outputStream().buffered().use { out ->
+            out.write(header)
+            out.write(frames)
+            repeat((minutes * 60 * 44100.0 / 1152.0).toInt() + 1) { out.write(silence) }
+        }
+        return file
+    }
+
     /** Тихі кадри MPEG-1 Layer III, 128 кбіт/с, 44,1 кГц (417 байтів ≈ 26,1 мс). */
     private fun silentMp3Frames(seconds: Int): ByteArray {
         val frameBytes = 417

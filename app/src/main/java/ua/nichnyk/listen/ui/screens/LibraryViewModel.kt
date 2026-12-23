@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -29,6 +30,7 @@ import ua.nichnyk.listen.R
 import ua.nichnyk.listen.data.BookSortOrder
 import ua.nichnyk.listen.data.BookWithChapters
 import ua.nichnyk.listen.data.DuplicateBookException
+import ua.nichnyk.listen.data.ImportException
 import ua.nichnyk.listen.data.ImportOutcome
 import ua.nichnyk.listen.data.ImportProgress
 import ua.nichnyk.listen.data.LibraryFilter
@@ -505,7 +507,35 @@ class LibraryViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun importUris(uris: List<Uri>) = import { repo.importUris(uris, onProgress = { imports.reportProgress(it) }) }
-    fun importTree(uri: Uri) = import { repo.importTree(uri, onProgress = { imports.reportProgress(it) }) }
+    fun importTree(uri: Uri) = import {
+        val outcome = repo.importTree(uri, onProgress = { imports.reportProgress(it) })
+        // Тека з кількома книгами — найпевніше вся колекція: далі шукаємо в ній нові книги.
+        val roots = prefs.settings.first().libraryRootUris
+        if (outcome.imported.size > 1 && uri.toString() !in roots && roots.size < UserPrefs.MAX_LIBRARY_ROOTS) {
+            _watchFolderOffer.value = uri
+        }
+        outcome
+    }
+
+    private val _watchFolderOffer = MutableStateFlow<Uri?>(null)
+
+    /** Щойно імпортована тека з кількома книгами, якої ще немає серед головних папок бібліотеки. */
+    val watchFolderOffer: StateFlow<Uri?> = _watchFolderOffer.asStateFlow()
+
+    fun answerWatchFolder(accept: Boolean) {
+        val uri = _watchFolderOffer.value ?: return
+        _watchFolderOffer.value = null
+        if (!accept) return
+        launchSafely("LibraryViewModel.answerWatchFolder") {
+            val added = repo.takeLibraryRootPermission(uri) && prefs.addLibraryRoot(uri.toString())
+            _messages.send(
+                app.forAppLocale().getString(
+                    if (added) R.string.library_roots_added else R.string.library_roots_permission_failed,
+                ),
+            )
+        }
+    }
+
     fun importDemo() = import { repo.importDemo() }
 
     fun play(book: BookWithChapters, onStarted: () -> Unit = {}) {
@@ -614,7 +644,7 @@ class LibraryViewModel(
                 imports.post(app.forAppLocale().getString(R.string.import_duplicate, e.existingTitle))
             } catch (e: Exception) {
                 AppLog.w("LibraryViewModel.import", e)
-                imports.post(app.forAppLocale().getString(R.string.import_failed))
+                imports.post((e as? ImportException)?.message ?: app.forAppLocale().getString(R.string.import_failed))
             }
         }
     }

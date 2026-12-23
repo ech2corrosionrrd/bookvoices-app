@@ -31,6 +31,14 @@ class FormalAddressTest {
     )
 
     private val du = words("du", "dich", "dir", "dein", "deine", "deinen", "deinem", "deiner", "deines", ignoreCase = true)
+
+    /**
+     * Наказовий на «du» займенника не має, і [du] його не бачить: «Wähle einen Ordner … Nenne ihn»
+     * простояло на порожній полиці до 23 грудня 2026. На «Sie» було б «Wählen Sie».
+     */
+    private val duImperative = Regex(
+        """(?:^|[>.!?:“]\s*)(Wähle|Nenne|Füge|Tippe|Öffne|Gib|Prüfe|Versuche|Benenne|Lege|Starte|Halte|Drücke|Lösche|Setze|Schalte|Nutze|Verwende|Erstelle|Teile|Höre)(?!\p{L})""",
+    )
     private val tu = words("tu", "toi", "ton", "ta", "tes", ignoreCase = false)
 
     private fun uiStrings(dir: String): List<String> =
@@ -68,6 +76,9 @@ class FormalAddressTest {
     fun germanUsesSie() = assertNone("Рядки на «du» серед інтерфейсу на «Sie»", uiStrings("values-de"), du)
 
     @Test
+    fun germanImperativesUseSie() = assertNone("Наказовий на «du»", uiStrings("values-de"), duImperative)
+
+    @Test
     fun frenchUsesVous() = assertNone("Рядки на «tu» серед інтерфейсу на «vous»", uiStrings("values-fr"), tu)
 
     @Test
@@ -83,6 +94,8 @@ class FormalAddressTest {
     fun patternsMatchOnlyWholeWords() {
         assertTrue(du.containsMatchIn("Ordner deiner Wahl"))
         assertTrue(du.containsMatchIn("Du kannst"))
+        assertTrue(duImperative.containsMatchIn("Tipp: Wähle einen Ordner"))
+        assertTrue(!duImperative.containsMatchIn("Wählen Sie einen Ordner"))
         assertTrue(!du.containsMatchIn("Fügen Sie dudelnd Dürer hinzu"))
         assertTrue(tu.containsMatchIn("ton dossier"))
         assertTrue(!tu.containsMatchIn("vous vous êtes arrêté"))

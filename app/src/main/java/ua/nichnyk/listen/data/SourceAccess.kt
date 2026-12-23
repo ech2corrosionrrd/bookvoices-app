@@ -110,13 +110,13 @@ internal class SourceAccess(private val context: Context) {
         // сховище й падало посеред процесу, лишаючи по собі обрізаний файл.
         val needed = sourceSize(uri)
         if (needed > 0L && availableSpace(dir) < needed + AudioImporter.FREE_SPACE_MARGIN) {
-            error(context.forAppLocale().getString(R.string.import_no_space))
+            throw ImportException(context.forAppLocale().getString(R.string.import_no_space))
         }
         val dest = File(dir, "${UUID.randomUUID()}_$stem.$ext")
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 dest.outputStream().use { input.copyTo(it) }
-            } ?: error(context.forAppLocale().getString(R.string.import_file_failed))
+            } ?: throw ImportException(context.forAppLocale().getString(R.string.import_file_failed))
         } catch (e: Throwable) {
             // Обрізаний файл гірший за його відсутність: він пройде як «розділ» і зламає книгу.
             dest.delete()

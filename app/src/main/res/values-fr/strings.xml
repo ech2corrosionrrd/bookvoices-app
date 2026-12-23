@@ -28,8 +28,8 @@
     <string name="sort_added_at">Nouveaux</string>
     <string name="resume_section">Reprendre la lecture</string>
     <string name="add_book">Ajouter un livre</string>
-    <string name="select_files">Sélectionner des fichiers</string>
-    <string name="folder_chapters">Dossier avec chapitres</string>
+    <string name="select_files">Choisir des fichiers</string>
+    <string name="folder_chapters">Choisir un dossier</string>
     <string name="demo_chapter">Chapitre de démonstration</string>
     <string name="rename_dialog_title">Modifier le livre</string>
     <string name="rename_book">Renommer</string>
@@ -41,8 +41,13 @@
     <string name="delete">Supprimer</string>
     <string name="delete_book_confirm">Supprimer le livre de l\'étagère ?</string>
     <string name="empty_shelf_title">L\'étagère est vide</string>
-    <string name="empty_shelf_subtitle">Ajoutez des livres audio depuis la mémoire de votre téléphone ou essayez le chapitre de démonstration</string>
-    <string name="empty_shelf_tip">Astuce : choisissez un dossier. Un dossier contenant des fichiers audio devient un livre ; un dossier de dossiers en devient plusieurs. Nommez-le « Auteur - Titre » pour renseigner l’auteur automatiquement.</string>
+    <string name="empty_shelf_subtitle">Choisissez un dossier contenant vos livres audio. Les fichiers restent à leur place.</string>
+    <string name="empty_shelf_tip">Un dossier contenant des fichiers audio devient un livre ; un dossier de dossiers en devient plusieurs. Les livres entiers dans des fichiers séparés, comme les m4b, sont ajoutés séparément. Nommez le dossier « Auteur - Titre » pour renseigner l’auteur automatiquement.</string>
+    <string name="import_download_hint">Android ne permet pas d’ouvrir le dossier Download lui-même : choisissez un dossier à l’intérieur ou des fichiers.</string>
+    <string name="watch_folder_title">Chercher de nouveaux livres dans ce dossier ?</string>
+    <string name="watch_folder_body">Quand de nouveaux livres y apparaîtront, BookVoices proposera de les ajouter à l’étagère. Vous pouvez modifier ce choix dans les réglages.</string>
+    <string name="watch_folder_yes">Chercher</string>
+    <string name="watch_folder_no">Pas maintenant</string>
     <string name="stats_week_title">TEMPS CETTE SEMAINE</string>
     <string name="stats_today_title">AUJOURD\'HUI</string>
     <string name="stats_read_title">ÉCOUTÉ</string>

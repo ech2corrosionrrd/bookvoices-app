@@ -28,8 +28,8 @@
     <string name="sort_added_at">Nuevos</string>
     <string name="resume_section">Continuar escuchando</string>
     <string name="add_book">Añadir audiolibro</string>
-    <string name="select_files">Seleccionar archivos</string>
-    <string name="folder_chapters">Carpeta con capítulos</string>
+    <string name="select_files">Elegir archivos</string>
+    <string name="folder_chapters">Elegir carpeta</string>
     <string name="demo_chapter">Capítulo de muestra</string>
     <string name="rename_dialog_title">Editar audiolibro</string>
     <string name="rename_book">Renombrar</string>
@@ -41,8 +41,13 @@
     <string name="delete">Eliminar</string>
     <string name="delete_book_confirm">¿Eliminar audiolibro de la estantería?</string>
     <string name="empty_shelf_title">La estantería está vacía</string>
-    <string name="empty_shelf_subtitle">Añade audiolibros desde la memoria del teléfono o prueba el capítulo de muestra</string>
-    <string name="empty_shelf_tip">Consejo: elige una carpeta. Una carpeta con archivos de audio se convierte en un libro; una carpeta de carpetas, en varios. Llámala «Autor - Título» y el autor se rellena solo.</string>
+    <string name="empty_shelf_subtitle">Elige una carpeta con tus audiolibros. Los archivos se quedan donde están.</string>
+    <string name="empty_shelf_tip">Una carpeta con archivos de audio se convierte en un libro; una carpeta de carpetas, en varios. Los libros completos en archivos sueltos, como m4b, se añaden por separado. Llama a la carpeta «Autor - Título» y el autor se rellena solo.</string>
+    <string name="import_download_hint">Android no permite abrir la propia carpeta Download: elige una carpeta dentro de ella o archivos sueltos.</string>
+    <string name="watch_folder_title">¿Buscar libros nuevos en esta carpeta?</string>
+    <string name="watch_folder_body">Cuando aparezcan libros nuevos en ella, BookVoices te propondrá añadirlos a la estantería. Puedes cambiarlo en Ajustes.</string>
+    <string name="watch_folder_yes">Buscar</string>
+    <string name="watch_folder_no">Ahora no</string>
     <string name="stats_week_title">TIEMPO ESTA SEMANA</string>
     <string name="stats_today_title">HOY</string>
     <string name="stats_read_title">ESCUCHADO</string>

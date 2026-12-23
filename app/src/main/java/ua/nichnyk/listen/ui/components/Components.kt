@@ -725,7 +725,7 @@ fun EmptyFilter(
 }
 
 @Composable
-fun EmptyShelf(onAdd: () -> Unit, onDemo: () -> Unit) {
+fun EmptyShelf(onFolder: () -> Unit, onFiles: () -> Unit, onDemo: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(Spacing.xxl),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -746,17 +746,43 @@ fun EmptyShelf(onAdd: () -> Unit, onDemo: () -> Unit) {
             stringResource(R.string.empty_shelf_subtitle),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
-        Spacer(Modifier.height(Spacing.m))
+        Spacer(Modifier.height(Spacing.xl))
+        AddBookActions(onFolder, onFiles, onDemo)
+    }
+}
+
+/** Способи додати книгу — однакові на порожній полиці й у листку «Додати книгу». */
+@Composable
+fun AddBookActions(onFolder: () -> Unit, onFiles: () -> Unit, onDemo: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        androidx.compose.material3.Button(onClick = onFolder, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.folder_chapters), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        Spacer(Modifier.height(Spacing.xs))
+        androidx.compose.material3.OutlinedButton(onClick = onFiles, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.select_files), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        // З Android 11 системний вибір не віддає корінь пам'яті й саму теку Download,
+        // а саме там найчастіше лежить перша книга.
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            Spacer(Modifier.height(Spacing.s))
+            Text(
+                stringResource(R.string.import_download_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        androidx.compose.material3.TextButton(onClick = onDemo) { Text(stringResource(R.string.demo_chapter)) }
+        // Пояснення — після кнопок: з великим шрифтом воно відсувало їх за край екрана.
         Text(
             stringResource(R.string.empty_shelf_tip),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
-        Spacer(Modifier.height(Spacing.xl))
-        androidx.compose.material3.Button(onClick = onAdd) { Text(stringResource(R.string.add_book)) }
-        androidx.compose.material3.TextButton(onClick = onDemo) { Text(stringResource(R.string.demo_chapter)) }
     }
 }
 

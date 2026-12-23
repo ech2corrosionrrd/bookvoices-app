@@ -28,8 +28,8 @@
     <string name="sort_added_at">Mais novos</string>
     <string name="resume_section">Continuar ouvindo</string>
     <string name="add_book">Adicionar livro</string>
-    <string name="select_files">Selecionar arquivos de áudio</string>
-    <string name="folder_chapters">Pasta com capítulos</string>
+    <string name="select_files">Escolher arquivos</string>
+    <string name="folder_chapters">Escolher pasta</string>
     <string name="demo_chapter">Capítulo demo</string>
     <string name="rename_dialog_title">Como nomear o livro?</string>
     <string name="rename_book">Renomear</string>
@@ -41,8 +41,13 @@
     <string name="delete">Excluir</string>
     <string name="delete_book_confirm">Remover o livro da estante?</string>
     <string name="empty_shelf_title">A estante está vazia</string>
-    <string name="empty_shelf_subtitle">Adicione audiolivros do armazenamento do aparelho ou experimente o capítulo demo</string>
-    <string name="empty_shelf_tip">Dica: escolha uma pasta. Uma pasta com arquivos de áudio vira um livro; uma pasta de pastas vira vários. Nomeie-a “Autor - Título” e o autor é preenchido automaticamente.</string>
+    <string name="empty_shelf_subtitle">Escolha uma pasta com seus audiolivros. Os arquivos ficam onde estão.</string>
+    <string name="empty_shelf_tip">Uma pasta com arquivos de áudio vira um livro; uma pasta de pastas vira vários. Livros inteiros em arquivos separados, como m4b, são adicionados separadamente. Nomeie a pasta “Autor - Título” e o autor é preenchido automaticamente.</string>
+    <string name="import_download_hint">O Android não permite abrir a própria pasta Download: escolha uma pasta dentro dela ou arquivos avulsos.</string>
+    <string name="watch_folder_title">Procurar livros novos nesta pasta?</string>
+    <string name="watch_folder_body">Quando surgirem livros novos nela, o BookVoices vai sugerir adicioná-los à estante. Você pode mudar isso em Ajustes.</string>
+    <string name="watch_folder_yes">Procurar</string>
+    <string name="watch_folder_no">Agora não</string>
     <string name="stats_week_title">ESTA SEMANA</string>
     <string name="stats_today_title">HOJE</string>
     <string name="stats_read_title">CONCLUÍDOS</string>

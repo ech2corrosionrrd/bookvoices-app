@@ -65,6 +65,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,6 +80,7 @@ import ua.nichnyk.listen.R
 import ua.nichnyk.listen.data.LibraryRepository
 import ua.nichnyk.listen.data.ListeningSessionEntity
 import ua.nichnyk.listen.playback.PlayerManager
+import ua.nichnyk.listen.ui.components.WholeWordAutoSize
 import ua.nichnyk.listen.ui.shareText
 import java.time.Instant
 import java.time.LocalDate
@@ -207,7 +209,7 @@ fun HistoryScreen(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.history_title)) },
+                title = { HistoryTitle() },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
@@ -400,6 +402,23 @@ fun HistoryScreen(
             )
         }
     }
+}
+
+/**
+ * Заголовок поруч із чотирма кнопками: місця лишається 110–160 dp, і довге слово
+ * («Wiedergabeverlauf», «прослуховування») ламалося посеред. Шрифт зменшується, доки слова цілі.
+ */
+@Composable
+internal fun HistoryTitle(modifier: Modifier = Modifier) {
+    val style = MaterialTheme.typography.titleLarge
+    Text(
+        stringResource(R.string.history_title),
+        modifier = modifier,
+        // Міжрядковий інтервал — у частках шрифту, щоб стискався разом із ним.
+        style = style.copy(lineHeight = 1.25.em),
+        maxLines = 2,
+        autoSize = WholeWordAutoSize(maxSp = style.fontSize.value),
+    )
 }
 
 @Composable

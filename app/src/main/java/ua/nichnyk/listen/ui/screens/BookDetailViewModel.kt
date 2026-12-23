@@ -133,7 +133,7 @@ class BookDetailViewModel(
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 AppLog.w("BookDetailViewModel.appendUris", e)
-                _messages.send(app.forAppLocale().getString(R.string.import_failed))
+                _messages.send((e as? ua.nichnyk.listen.data.ImportException)?.message ?: app.forAppLocale().getString(R.string.import_failed))
             } finally {
                 _appending.value = false
             }
@@ -155,7 +155,7 @@ class BookDetailViewModel(
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 AppLog.w("BookDetailViewModel.appendTree", e)
-                _messages.send(app.forAppLocale().getString(R.string.import_failed))
+                _messages.send((e as? ua.nichnyk.listen.data.ImportException)?.message ?: app.forAppLocale().getString(R.string.import_failed))
             } finally {
                 _appending.value = false
             }

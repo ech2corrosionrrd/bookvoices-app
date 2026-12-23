@@ -35,6 +35,6 @@ CONFORTO
 
 Privacidade. Sem análises, sem rastreadores, sem cadastro. O app funciona offline; a rede só é usada se você mesmo ativar o backup WebDAV.
 
-Nesta versão, todos os recursos Pro estão liberados de graça: pular silêncios e pausas, aumento de volume por hardware (+6 dB), equalizador de voz com correção de tom, marcador automático ao desconectar os fones, lista de personagens por livro e repetição A–B. No Google Play eles são vendidos como compra única; se você gostar do app, é uma forma de apoiá-lo.
+Nesta versão, todos os recursos Pro estão liberados de graça: pular silêncios e pausas, aumento de volume por hardware (+6 dB), equalizador de voz com correção de tom, marcador automático ao desconectar os fones, lista de personagens por livro, repetição A–B e capítulos automáticos que dividem um arquivo longo nas pausas. No Google Play eles são vendidos como compra única; se você gostar do app, é uma forma de apoiá-lo.
 
 BookVoices não vende nem transmite livros: ele toca os que você já tem.

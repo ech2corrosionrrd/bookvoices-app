@@ -97,8 +97,8 @@ class LibraryRepository(
         author: String? = null,
         onProgress: (ImportProgress) -> Unit = {},
     ): ImportOutcome {
-        val draft = importer.fromUris(uris, onProgress)
-        return insertDrafts(listOf(draft), title, author)
+        val drafts = importer.fromUris(uris, splitBooks = true, onProgress = onProgress)
+        return insertDrafts(drafts, title, author)
     }
 
     suspend fun importTree(
@@ -121,8 +121,8 @@ class LibraryRepository(
         uris: List<Uri>,
         onProgress: (ImportProgress) -> Unit = {},
     ): Int {
-        val draft = importer.fromUris(uris, onProgress)
-        return appendChaptersToBook(bookId, draft.chapters)
+        val drafts = importer.fromUris(uris, onProgress = onProgress)
+        return appendChaptersToBook(bookId, drafts.flatMap { it.chapters })
     }
 
     suspend fun appendTreeToBook(
@@ -193,8 +193,32 @@ class LibraryRepository(
             AppLog.w("LibraryRepository.scanNewAudioInSourceTree", it)
             return emptyList()
         }
+        if (detachFromCollection(book, candidates)) return emptyList()
         return RelinkMatcher.newFiles(book.chapters.map { it.uri }, candidates)
     }
+
+    /**
+     * Відвʼязує книгу-файл від теки, якщо поруч лежать інші цілі книги: інакше вони
+     * пропонувалися б як її розділи, а не як нові книги. Так стається, коли першу книгу
+     * імпортували з теки, де вона була одна, або перепривʼязали до теки з кількома.
+     * Дозвіл на теку лишається: його тримають URI глав ([isSourceTreeUsed]).
+     */
+    private suspend fun detachFromCollection(
+        book: BookWithChapters,
+        files: List<RelinkMatcher.Candidate>,
+    ): Boolean {
+        if (book.book.sourceTreeUri == null) return false
+        val uri = singleFileOf(book) ?: return false
+        val own = files.firstOrNull { it.uri == uri } ?: return false
+        val dir = own.relativePath.substringBeforeLast('/', "")
+        val siblings = files.filter { it.relativePath.substringBeforeLast('/', "") == dir }
+        if (siblings.size < 2 || !importer.areSeparateBooks(siblings.map { it.uri })) return false
+        dao.updateSource(book.book.id, null, null)
+        return true
+    }
+
+    /** Адреса файла, якщо вся книга — один файл. */
+    private fun singleFileOf(book: BookWithChapters): String? = book.chapters.map { it.uri }.distinct().singleOrNull()
 
     /**
      * Нові книги в головних папках бібліотеки (легкий скан).
@@ -206,11 +230,24 @@ class LibraryRepository(
         if (rootUris.isEmpty()) return emptyList()
         val shelf = dao.getAllBooks()
         val found = mutableListOf<LibraryBookCandidate>()
+        // Книги з одного файла без своєї теки: їхня тека — збірка книг (див. StandaloneBooks).
+        val standalone = shelf.filter { it.book.sourceTreeUri == null }
+            .mapNotNull { singleFileOf(it) }.toMutableSet()
+        val inOwnFolder = shelf.filter { it.book.sourceTreeUri != null }
+            .mapNotNull { book -> singleFileOf(book)?.let { it to book } }.toMap()
         val seenUris = shelf.flatMap { it.chapters.map { ch -> ch.uri } }.toMutableSet()
         for (root in rootUris) {
             val treeUri = root.toUri()
             if (!importer.isTreePermissionGranted(treeUri)) continue
-            val candidates = runCatching { importer.listBookCandidates(treeUri) }.getOrElse {
+            val candidates = runCatching {
+                val listed = importer.listBookCandidates(treeUri, standalone)
+                // Поруч із книгою-файлом зʼявився ще один файл — розділ це чи нова книга?
+                val detached = listed.filter { it.audioUris.size > 1 }
+                    .mapNotNull { c -> c.audioUris.firstNotNullOfOrNull { inOwnFolder[it] } }
+                    .filter { detachFromCollection(it, importer.listAudioFiles(treeUri)) }
+                    .mapNotNull { singleFileOf(it) }
+                if (standalone.addAll(detached)) importer.listBookCandidates(treeUri, standalone) else listed
+            }.getOrElse {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 AppLog.w("LibraryRepository.scanNewBooksInLibraryRoots", it)
                 emptyList()
@@ -233,21 +270,12 @@ class LibraryRepository(
         if (candidates.isEmpty()) return ImportOutcome(emptyList(), emptyList())
         val drafts = mutableListOf<ImportDraft>()
         for (candidate in candidates) {
-            val draft = runCatching {
-                importer.draftFromFolder(
-                    treeUri = candidate.treeUri.toUri(),
-                    folderDocId = candidate.folderDocId,
-                    title = candidate.title,
-                    author = candidate.author,
-                    onProgress = onProgress,
-                )
-            }.getOrElse {
+            drafts += runCatching { importer.draftsFromCandidate(candidate, onProgress) }.getOrElse {
                 // Скасування імпорту зупиняє цикл, а не стає «ще одним невдалим кандидатом».
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 AppLog.w("LibraryRepository.importLibraryCandidates", it)
-                null
-            } ?: continue
-            drafts += draft
+                emptyList()
+            }
         }
         return insertDrafts(drafts, title = null, author = null)
     }

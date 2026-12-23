@@ -28,8 +28,8 @@
     <string name="sort_added_at">Newest</string>
     <string name="resume_section">Continue listening</string>
     <string name="add_book">Add book</string>
-    <string name="select_files">Select audio files</string>
-    <string name="folder_chapters">Folder with chapters</string>
+    <string name="select_files">Choose files</string>
+    <string name="folder_chapters">Choose a folder</string>
     <string name="demo_chapter">Demo chapter</string>
     <string name="rename_dialog_title">How to name the book?</string>
     <string name="rename_book">Rename</string>
@@ -41,8 +41,13 @@
     <string name="delete">Delete</string>
     <string name="delete_book_confirm">Remove book from shelf?</string>
     <string name="empty_shelf_title">Shelf is empty</string>
-    <string name="empty_shelf_subtitle">Add audiobooks from device storage or try the demo chapter</string>
-    <string name="empty_shelf_tip">Tip: choose a folder. A folder with audio files becomes one book; a folder of folders becomes several. Name it “Author - Title” to fill in the author automatically.</string>
+    <string name="empty_shelf_subtitle">Choose a folder with your audiobooks. The files stay where they are.</string>
+    <string name="empty_shelf_tip">A folder with audio files becomes one book, a folder of folders becomes several. Whole books in separate files, such as m4b, are added separately. Name a folder “Author - Title” to fill in the author.</string>
+    <string name="import_download_hint">Android does not let apps open the Download folder itself: choose a folder inside it, or choose files.</string>
+    <string name="watch_folder_title">Look for new books in this folder?</string>
+    <string name="watch_folder_body">When new books appear in it, BookVoices will offer to add them to the shelf. You can change this in Settings.</string>
+    <string name="watch_folder_yes">Look for books</string>
+    <string name="watch_folder_no">Not now</string>
     <string name="stats_week_title">THIS WEEK</string>
     <string name="stats_today_title">TODAY</string>
     <string name="stats_read_title">COMPLETED</string>

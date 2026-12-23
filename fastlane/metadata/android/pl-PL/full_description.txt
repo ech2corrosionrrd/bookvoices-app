@@ -35,6 +35,6 @@ WYGODA
 
 Prywatność. Bez analityki, trackerów i rejestracji. Aplikacja działa offline; sieć jest używana tylko wtedy, gdy sam włączysz kopię zapasową WebDAV.
 
-W tej wersji wszystkie funkcje Pro są odblokowane za darmo: pomijanie ciszy i pauz, sprzętowe wzmocnienie głośności (+6 dB), korektor głosu z korekcją wysokości tonu, automatyczna zakładka po odłączeniu słuchawek, lista postaci dla każdej książki oraz powtarzanie fragmentu A–B. W Google Play są jednorazowym zakupem — jeśli aplikacja Ci się podoba, w ten sposób możesz ją wesprzeć.
+W tej wersji wszystkie funkcje Pro są odblokowane za darmo: pomijanie ciszy i pauz, sprzętowe wzmocnienie głośności (+6 dB), korektor głosu z korekcją wysokości tonu, automatyczna zakładka po odłączeniu słuchawek, lista postaci dla każdej książki, powtarzanie fragmentu A–B i autorozdziały dzielące długi plik według pauz. W Google Play są jednorazowym zakupem — jeśli aplikacja Ci się podoba, w ten sposób możesz ją wesprzeć.
 
 BookVoices nie sprzedaje ani nie streamuje książek: odtwarza te, które już masz.

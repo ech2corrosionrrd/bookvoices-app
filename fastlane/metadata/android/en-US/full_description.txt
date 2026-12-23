@@ -35,6 +35,6 @@ COMFORT
 
 Privacy. No analytics, no trackers, no sign-up. The app works offline; the network is used only if you turn on WebDAV backup yourself.
 
-In this build every Pro feature is unlocked free of charge: silence and pause skipping, hardware Volume Boost (+6 dB), voice equalizer with pitch correction, auto-bookmark when headphones disconnect, per-book character lists and A–B repeat. On Google Play they are a one-time purchase; if you like the app, that is a way to support it.
+In this build every Pro feature is unlocked free of charge: silence and pause skipping, hardware Volume Boost (+6 dB), voice equalizer with pitch correction, auto-bookmark when headphones disconnect, per-book character lists, A–B repeat and auto chapters that split a long file at pauses. On Google Play they are a one-time purchase; if you like the app, that is a way to support it.
 
 BookVoices doesn't sell or stream books: it plays the ones you already own.

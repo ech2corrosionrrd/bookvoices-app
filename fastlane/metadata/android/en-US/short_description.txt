@@ -1,1 +1,1 @@
-Audiobook player for your own files: M4B, MP3, bookmarks, sleep timer. No ads.
+Audiobook player for your own files: M4B, MP3, bookmarks, sleep timer. Offline.

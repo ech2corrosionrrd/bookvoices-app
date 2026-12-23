@@ -35,6 +35,6 @@ KOMFORT
 
 Datenschutz. Keine Analyse, keine Tracker, keine Anmeldung. Die App funktioniert offline; das Netzwerk wird nur genutzt, wenn Sie die WebDAV-Sicherung selbst einschalten.
 
-In diesem Build sind alle Pro-Funktionen kostenlos freigeschaltet: Überspringen von Stille und Pausen, Hardware-Lautstärkeverstärkung (+6 dB), Sprach-Equalizer mit Tonhöhenkorrektur, automatisches Lesezeichen beim Trennen der Kopfhörer, Figurenlisten pro Buch und A–B-Wiederholung. Bei Google Play gibt es sie als einmaligen Kauf – wenn Ihnen die App gefällt, können Sie sie so unterstützen.
+In diesem Build sind alle Pro-Funktionen kostenlos freigeschaltet: Überspringen von Stille und Pausen, Hardware-Lautstärkeverstärkung (+6 dB), Sprach-Equalizer mit Tonhöhenkorrektur, automatisches Lesezeichen beim Trennen der Kopfhörer, Figurenlisten pro Buch, A–B-Wiederholung und Auto-Kapitel, die eine lange Datei an Pausen teilen. Bei Google Play gibt es sie als einmaligen Kauf – wenn Ihnen die App gefällt, können Sie sie so unterstützen.
 
 BookVoices verkauft oder streamt keine Bücher: Es spielt die, die Sie bereits besitzen.

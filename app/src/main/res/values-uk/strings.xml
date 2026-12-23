@@ -29,7 +29,7 @@
     <string name="resume_section">Недочитане</string>
     <string name="add_book">Додати книгу</string>
     <string name="select_files">Вибрати файли</string>
-    <string name="folder_chapters">Папка з розділами</string>
+    <string name="folder_chapters">Вибрати папку</string>
     <string name="demo_chapter">Демо-розділ</string>
     <string name="rename_dialog_title">Як підписати книгу?</string>
     <string name="rename_book">Перейменувати</string>
@@ -41,8 +41,13 @@
     <string name="delete">Видалити</string>
     <string name="delete_book_confirm">Видалити книгу з полиці?</string>
     <string name="empty_shelf_title">Полиця порожня</string>
-    <string name="empty_shelf_subtitle">Додайте аудіокниги з пам\'яті телефону або спробуйте демо-розділ</string>
-    <string name="empty_shelf_tip">Порада: оберіть папку. Папка з аудіофайлами стане однією книгою, а папка з папками — кількома. Назвіть її «Автор - Назва», і автора буде вказано автоматично.</string>
+    <string name="empty_shelf_subtitle">Виберіть папку зі своїми аудіокнигами. Файли залишаться на своєму місці.</string>
+    <string name="empty_shelf_tip">Папка з аудіофайлами стане однією книгою, папка з папками — кількома. Цілі книги в окремих файлах, наприклад m4b, додаються окремо. Назвіть папку «Автор - Назва», і автора буде вказано автоматично.</string>
+    <string name="import_download_hint">Саму папку Download Android відкрити не дає: виберіть папку в ній або окремі файли.</string>
+    <string name="watch_folder_title">Шукати в цій папці нові книги?</string>
+    <string name="watch_folder_body">Коли в ній з’являться нові книги, BookVoices запропонує додати їх на полицю. Змінити це можна в налаштуваннях.</string>
+    <string name="watch_folder_yes">Шукати</string>
+    <string name="watch_folder_no">Не зараз</string>
     <string name="stats_week_title">ЧАС ЗА ЦЕЙ ТИЖДЕНЬ</string>
     <string name="stats_today_title">СЬОГОДНІ</string>
     <string name="stats_read_title">ПРОЧИТАНО</string>

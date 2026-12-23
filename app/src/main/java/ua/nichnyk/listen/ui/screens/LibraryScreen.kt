@@ -3,6 +3,7 @@ package ua.nichnyk.listen.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -103,6 +104,7 @@ import ua.nichnyk.listen.data.BookWithChapters
 import ua.nichnyk.listen.data.LibraryFilter
 import ua.nichnyk.listen.data.ShelfViewMode
 import ua.nichnyk.listen.data.formatClock
+import ua.nichnyk.listen.ui.components.AddBookActions
 import ua.nichnyk.listen.ui.components.BookCard
 import ua.nichnyk.listen.ui.components.BookCover
 import ua.nichnyk.listen.ui.components.BookRow
@@ -204,6 +206,15 @@ fun LibraryScreen(
     }
     val pickTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let { vm.importTree(it) }
+    }
+    val watchFolderOffer by vm.watchFolderOffer.collectAsStateWithLifecycle()
+
+    fun openFolder() {
+        runCatching { pickTree.launch(null) }.onFailure { snack(filePickerUnavailable) }
+    }
+
+    fun openFiles() {
+        runCatching { pickFiles.launch(IMPORT_MIME_TYPES) }.onFailure { snack(filePickerUnavailable) }
     }
 
     LaunchedEffect(Unit) {
@@ -630,7 +641,7 @@ fun LibraryScreen(
                 if (books.isEmpty()) {
                     // До першої відповіді бази — нічого, а не «порожньо» (див. LibraryViewModel.booksOrNull).
                     if (booksLoaded) item(span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyShelf(onAdd = { addSheet = true }, onDemo = { vm.importDemo() })
+                        EmptyShelf(onFolder = ::openFolder, onFiles = ::openFiles, onDemo = { vm.importDemo() })
                     }
                 } else if (visible.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -683,7 +694,7 @@ fun LibraryScreen(
                 if (books.isEmpty()) {
                     // До першої відповіді бази — нічого, а не «порожньо» (див. LibraryViewModel.booksOrNull).
                     if (booksLoaded) item {
-                        EmptyShelf(onAdd = { addSheet = true }, onDemo = { vm.importDemo() })
+                        EmptyShelf(onFolder = ::openFolder, onFiles = ::openFiles, onDemo = { vm.importDemo() })
                     }
                 } else if (visible.isEmpty()) {
                     item {
@@ -896,57 +907,37 @@ fun LibraryScreen(
 
     if (addSheet) {
         ModalBottomSheet(onDismissRequest = { addSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.padding(horizontal = Spacing.xxl).padding(bottom = Spacing.xxxl)) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = Spacing.xxl)
+                    .padding(bottom = Spacing.xxxl),
+            ) {
                 Text(stringResource(R.string.add_book), style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(Spacing.s))
                 Text(stringResource(R.string.empty_shelf_subtitle), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(Spacing.l))
-                TextButton(onClick = {
-                    addSheet = false
-                    runCatching {
-                        pickFiles.launch(
-                            arrayOf(
-                                "audio/*",
-                                "audio/mpeg",
-                                "audio/mp4",
-                                "audio/x-m4a",
-                                "audio/x-m4b",
-                                "application/mp4",
-                                "application/ogg",
-                                "audio/ogg",
-                                "audio/flac",
-                                "audio/wav",
-                                "application/zip",
-                                "application/x-zip-compressed",
-                                "application/octet-stream",
-                            ),
-                        )
-                    }.onFailure {
-                        snack(filePickerUnavailable)
-                    }
-                }) {
-                    Icon(Icons.Outlined.LibraryMusic, contentDescription = null)
-                    Spacer(Modifier.width(Spacing.s))
-                    Text(stringResource(R.string.select_files))
-                }
-                TextButton(onClick = {
-                    addSheet = false
-                    runCatching {
-                        pickTree.launch(null)
-                    }.onFailure {
-                        snack(filePickerUnavailable)
-                    }
-                }) {
-                    Icon(Icons.Outlined.FolderOpen, contentDescription = null)
-                    Spacer(Modifier.width(Spacing.s))
-                    Text(stringResource(R.string.folder_chapters))
-                }
-                TextButton(onClick = {
-                    addSheet = false
-                    vm.importDemo()
-                }) { Text(stringResource(R.string.demo_chapter)) }
+                AddBookActions(
+                    onFolder = { addSheet = false; openFolder() },
+                    onFiles = { addSheet = false; openFiles() },
+                    onDemo = { addSheet = false; vm.importDemo() },
+                )
             }
         }
+    }
+
+    watchFolderOffer?.let {
+        AlertDialog(
+            onDismissRequest = { vm.answerWatchFolder(false) },
+            title = { Text(stringResource(R.string.watch_folder_title)) },
+            text = { Text(stringResource(R.string.watch_folder_body)) },
+            confirmButton = {
+                TextButton(onClick = { vm.answerWatchFolder(true) }) { Text(stringResource(R.string.watch_folder_yes)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.answerWatchFolder(false) }) { Text(stringResource(R.string.watch_folder_no)) }
+            },
+        )
     }
 
     pendingRename?.let { pending ->
@@ -1142,6 +1133,23 @@ fun LibraryScreen(
         )
     }
 }
+
+/** Архіви й octet-stream — бо частина файлових менеджерів не знає MIME для m4b. */
+private val IMPORT_MIME_TYPES = arrayOf(
+    "audio/*",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/x-m4a",
+    "audio/x-m4b",
+    "application/mp4",
+    "application/ogg",
+    "audio/ogg",
+    "audio/flac",
+    "audio/wav",
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/octet-stream",
+)
 
 @Composable
 private fun NewBooksBanner(

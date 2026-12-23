@@ -34,6 +34,8 @@ data class ImportedChapter(
     val sourceName: String = "",
     val trackNumber: Int? = null,
     val discNumber: Int? = null,
+    /** Тег альбому як є: лише для рішення, чи це окрема книга (див. [StandaloneBooks]). */
+    val album: String? = null,
 )
 
 /**
@@ -86,16 +88,23 @@ data class LibraryBookCandidate(
     val title: String,
     val author: String,
     val audioUris: List<String>,
+    /** Один файл-книга поруч з іншими такими ж, а не вся тека (див. [StandaloneBooks]). */
+    val standalone: Boolean = false,
 )
 
 class AudioImporter(private val context: Context) {
 
     private val access = SourceAccess(context)
 
+    /**
+     * Вибрані файли як одна книга. З [splitBooks] — кілька, якщо кожен файл є окремою
+     * книгою (див. [StandaloneBooks]); при доливанні розділів у наявну книгу не ділимо.
+     */
     suspend fun fromUris(
         uris: List<Uri>,
+        splitBooks: Boolean = false,
         onProgress: (ImportProgress) -> Unit = {},
-    ): ImportDraft = withContext(Dispatchers.IO) {
+    ): List<ImportDraft> = withContext(Dispatchers.IO) {
         // Файли, створені цим імпортом (копії й розпаковане з архівів): якщо імпорт не
         // дійде до кінця, їх треба прибрати, бо жодна книга на них не посилатиметься.
         val copied = mutableListOf<File>()
@@ -106,10 +115,12 @@ class AudioImporter(private val context: Context) {
             // persistOrCopy розкладає розділи в випадковому порядку. Архів ZIP розгортається
             // у файли книги: ім'я запису в архіві (шлях) править за ключ порядку.
             var zipCoverBytes: ByteArray? = null
+            var fromArchive = false
             val rawEntries = uris.flatMap { uri ->
                 coroutineContext.ensureActive()
                 val name = access.displayName(uri).orEmpty()
                 if (isZip(uri, name)) {
+                    fromArchive = true
                     val (extracted, coverFromZip) = extractZip(uri, name, onProgress)
                     if (zipCoverBytes == null && coverFromZip != null) {
                         zipCoverBytes = coverFromZip
@@ -137,11 +148,11 @@ class AudioImporter(private val context: Context) {
                 isUnplayableAudio(name, runCatching { context.contentResolver.getType(uri) }.getOrNull())
             }
             if (audioEntries.isEmpty() && nonImage.isNotEmpty()) {
-                error(context.forAppLocale().getString(R.string.import_unsupported_format))
+                throw ImportException(context.forAppLocale().getString(R.string.import_unsupported_format))
             }
             val ordered = (if (audioEntries.isNotEmpty()) audioEntries else rawEntries)
                 .sortedWith { a, b -> naturalCompare(a.second, b.second) }
-            val chapters = ordered.flatMapIndexed { index, (uri, name) ->
+            val files = ordered.mapIndexed { index, (uri, name) ->
                 coroutineContext.ensureActive()
                 // Із запису архіву беремо лише ім'я файла: шлях у ньому — ключ порядку.
                 val fileName = name.substringAfterLast('/')
@@ -151,7 +162,13 @@ class AudioImporter(private val context: Context) {
                 readExpanded(resolved.uri, fileName.ifBlank { null })
             }
             onProgress(ImportProgress(ordered.size, ordered.size))
-            toDraft(chapters, bestImageUri, zipCoverBytes)
+            // Архів — завжди одна книга; картинка поруч із кількома книгами нічия.
+            val filled = files.filter { it.isNotEmpty() }
+            if (splitBooks && !fromArchive && StandaloneBooks.areSeparate(filled)) {
+                filled.map { toDraft(it) }
+            } else {
+                listOf(toDraft(files.flatten(), bestImageUri, zipCoverBytes))
+            }
         } catch (e: Throwable) {
             copied.forEach { runCatching { it.delete() } }
             throw e
@@ -176,7 +193,7 @@ class AudioImporter(private val context: Context) {
         val dir = File(context.filesDir, "imports").apply { mkdirs() }
         val needed = access.sourceSize(uri)
         if (needed > 0L && access.availableSpace(dir) < needed + FREE_SPACE_MARGIN) {
-            error(context.forAppLocale().getString(R.string.import_no_space))
+            throw ImportException(context.forAppLocale().getString(R.string.import_no_space))
         }
         onProgress(ImportProgress(scanning = true, currentName = name.ifBlank { null }))
         val job = coroutineContext[kotlinx.coroutines.Job]
@@ -194,12 +211,12 @@ class AudioImporter(private val context: Context) {
             val audio = extractor.extract { context.contentResolver.openInputStream(uri) }
             audio to extractor.coverBytes
         } catch (_: ZipHasNoAudioException) {
-            error(context.forAppLocale().getString(R.string.import_zip_no_audio))
+            throw ImportException(context.forAppLocale().getString(R.string.import_zip_no_audio))
         } catch (_: ZipOutOfSpaceException) {
-            error(context.forAppLocale().getString(R.string.import_no_space))
+            throw ImportException(context.forAppLocale().getString(R.string.import_no_space))
         } catch (e: ZipUnreadableException) {
             AppLog.w("extractZip: архів не прочитано", e)
-            error(context.forAppLocale().getString(R.string.import_zip_unreadable))
+            throw ImportException(context.forAppLocale().getString(R.string.import_zip_unreadable))
         }
     }
 
@@ -223,7 +240,7 @@ class AudioImporter(private val context: Context) {
         val treePersisted = access.persist(treeUri)
         onProgress(ImportProgress(scanning = true))
         val rootId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-            ?: error(context.forAppLocale().getString(R.string.import_folder_failed))
+            ?: throw ImportException(context.forAppLocale().getString(R.string.import_folder_failed))
 
         val audioFiles = mutableListOf<TreeEntry>()
         val imageFiles = mutableListOf<TreeEntry>()
@@ -233,53 +250,25 @@ class AudioImporter(private val context: Context) {
             treeUri, rootId, relative = "", depth = 0,
             audio = audioFiles, images = imageFiles, cues = cueFiles, unplayable = unplayable,
         )
-        if (audioFiles.isEmpty()) error(emptyFolderMessage(unplayable.isNotEmpty()))
+        if (audioFiles.isEmpty()) throw ImportException(emptyFolderMessage(unplayable.isNotEmpty()))
 
         val bookFolders = findBookFolders(audioFiles.map { it.relativePath })
         val ordered = audioFiles.sortedWith { a, b -> naturalCompare(a.relativePath, b.relativePath) }
         val groups = ordered.groupBy { groupKey(it.relativePath, bookFolders) }
-        val imagesByGroup = imageFiles.groupBy { groupKey(it.relativePath, bookFolders) }
         val rootName = documentName(treeUri, rootId)?.substringBeforeLast('.')?.ifBlank { null }
 
         val copied = java.util.Collections.synchronizedList(mutableListOf<File>())
         val total = ordered.size
         val doneBefore = java.util.concurrent.atomic.AtomicInteger(0)
         try {
-            val drafts = groups.map { (key, entries) ->
+            val drafts = groups.flatMap { (key, entries) ->
                 coroutineContext.ensureActive()
                 // Прогрес рахуємо наскрізно по всіх книгах, інакше лічильник
                 // скидався б на кожній підпапці.
-                val chapters = readChapters(entries, treePersisted, copied, total, doneBefore, onProgress, cueFiles)
-                // Запасна обкладинка — лише з теки-предка, під якою ця книга одна, і лише
-                // картинки прямо в ній. Раніше бралася група "" — туди падали й картинки
-                // з тек без аудіо («!Smart AudioBook Player Statistics/Інша книга.jpg»),
-                // і кожна книга без своєї обкладинки отримувала чужу.
-                val cover = findBestFolderCover(imagesByGroup[key].orEmpty())
-                    ?: soleBookAncestors(key, bookFolders).firstNotNullOfOrNull { dir ->
-                        findBestFolderCover(imageFiles.filter { parentDir(it.relativePath) == dir })
-                    }
-                val draft = toDraft(chapters, cover)
-                val (folderAuthor, folderTitle) = parseFolderAuthorAndTitle(key, rootName)
-                val resolvedTitle = folderTitle ?: draft.title
-                // Тег файла сильніший за ім'я теки, а здогадка з імені файла —
-                // слабша: назву ми й так завжди беремо з теки (resolvedTitle вище),
-                // і автор мусить іти за нею, інакше «Леся Українка - Лісова пісня»
-                // з розділами «01 - …» давала книгу автора «01».
-                val draftAuthorIsWeak = !draft.authorFromTags
-                val resolvedAuthor = if (draftAuthorIsWeak && !folderAuthor.isNullOrBlank()) {
-                    folderAuthor
-                } else {
-                    draft.author
+                val files = readFiles(entries, treePersisted, copied, total, doneBefore, onProgress, cueFiles)
+                splitLooseBooks(key, entries.zip(files)).map { group ->
+                    folderDraft(treeUri, rootId, group, imageFiles, bookFolders, rootName)
                 }
-                // Тека саме цієї книги, не корінь бібліотеки: інакше авто-скан
-                // бачив би сусідні томи під тим самим tree grant.
-                val folderDocId = resolveFolderDocumentId(treeUri, rootId, key)
-                draft.copy(
-                    title = resolvedTitle,
-                    author = resolvedAuthor,
-                    sourceTreeUri = treeUri.toString(),
-                    sourceFolderDocId = folderDocId,
-                )
             }
             onProgress(ImportProgress(total, total))
             drafts
@@ -288,6 +277,84 @@ class AudioImporter(private val context: Context) {
             copied.forEach { runCatching { it.delete() } }
             throw e
         }
+    }
+
+    /** Файли однієї майбутньої книги; [key] — її тека, [standalone] — книга з одного файла серед інших книг. */
+    private class BookGroup(
+        val key: String,
+        val files: List<Pair<TreeEntry, List<ImportedChapter>>>,
+        val standalone: Boolean = false,
+    )
+
+    /**
+     * Тека-книга лишається цілою, якщо файли в ній — глави. Якщо ж кожен файл прямо в ній є
+     * окремою книгою, ділимо: файли — по одному, а підпапки поруч — за звичайним правилом тек.
+     */
+    private fun splitLooseBooks(
+        key: String,
+        files: List<Pair<TreeEntry, List<ImportedChapter>>>,
+    ): List<BookGroup> {
+        val (direct, nested) = files.filter { it.second.isNotEmpty() }
+            .partition { parentDir(it.first.relativePath) == key }
+        if (!StandaloneBooks.areSeparate(direct.map { it.second })) return listOf(BookGroup(key, files))
+        val folders = findBookFolders(nested.map { it.first.relativePath })
+        return direct.map { BookGroup(key, listOf(it), standalone = true) } +
+            nested.groupBy { groupKey(it.first.relativePath, folders) }.map { (k, f) -> BookGroup(k, f) }
+    }
+
+    private fun folderDraft(
+        treeUri: Uri,
+        rootId: String,
+        group: BookGroup,
+        images: List<TreeEntry>,
+        bookFolders: Set<String>,
+        rootName: String?,
+    ): ImportDraft {
+        val chapters = group.files.flatMap { it.second }
+        if (group.standalone) return standaloneDraft(group.files.single().first, chapters, images)
+        val key = group.key
+        // Запасна обкладинка — лише з теки-предка, під якою ця книга одна, і лише
+        // картинки прямо в ній. Раніше бралася група "" — туди падали й картинки
+        // з тек без аудіо («!Smart AudioBook Player Statistics/Інша книга.jpg»),
+        // і кожна книга без своєї обкладинки отримувала чужу.
+        val ownImages = if (key in bookFolders) {
+            images.filter { groupKey(it.relativePath, bookFolders) == key }
+        } else {
+            images.filter { it.relativePath.startsWith("$key/") }
+        }
+        val cover = findBestFolderCover(ownImages)
+            ?: soleBookAncestors(key, bookFolders + key).firstNotNullOfOrNull { dir ->
+                findBestFolderCover(images.filter { parentDir(it.relativePath) == dir })
+            }
+        val draft = toDraft(chapters, cover)
+        val (folderAuthor, folderTitle) = parseFolderAuthorAndTitle(key, rootName)
+        // Тег файла сильніший за ім'я теки, а здогадка з імені файла —
+        // слабша: назву ми й так завжди беремо з теки,
+        // і автор мусить іти за нею, інакше «Леся Українка - Лісова пісня»
+        // з розділами «01 - …» давала книгу автора «01».
+        val author = if (!draft.authorFromTags && !folderAuthor.isNullOrBlank()) folderAuthor else draft.author
+        return draft.copy(
+            title = folderTitle ?: draft.title,
+            author = author,
+            sourceTreeUri = treeUri.toString(),
+            // Тека саме цієї книги, не корінь бібліотеки: інакше авто-скан
+            // бачив би сусідні томи під тим самим tree grant.
+            sourceFolderDocId = resolveFolderDocumentId(treeUri, rootId, key),
+        )
+    }
+
+    /**
+     * Книга з одного файла в теці з іншими книгами. Теку джерела свідомо не записуємо: авто-скан
+     * нових розділів запропонував би долити в неї сусідні книги.
+     */
+    private fun standaloneDraft(
+        entry: TreeEntry,
+        chapters: List<ImportedChapter>,
+        images: List<TreeEntry>,
+    ): ImportDraft {
+        val path = entry.relativePath.substringBeforeLast('.')
+        val cover = images.firstOrNull { it.relativePath.substringBeforeLast('.').equals(path, ignoreCase = true) }
+        return toDraft(chapters, cover?.uri?.toString())
     }
 
     /**
@@ -304,7 +371,7 @@ class AudioImporter(private val context: Context) {
         access.persist(treeUri)
         val rootId = folderDocumentId
             ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-            ?: error(context.forAppLocale().getString(R.string.import_folder_failed))
+            ?: throw ImportException(context.forAppLocale().getString(R.string.import_folder_failed))
         val audio = mutableListOf<TreeEntry>()
         val images = mutableListOf<TreeEntry>()
         collectTree(treeUri, rootId, relative = "", depth = 0, audio = audio, images = images)
@@ -315,6 +382,20 @@ class AudioImporter(private val context: Context) {
                 relativePath = it.relativePath,
             )
         }
+    }
+
+    /**
+     * Чи є файли, що лежать поруч, окремими книгами (див. [StandaloneBooks]). Читає метадані,
+     * тож спиняється на першому закороткому файлі: далі відповідь уже відома.
+     */
+    suspend fun areSeparateBooks(uris: List<String>): Boolean = withContext(Dispatchers.IO) {
+        val files = uris.map { uri ->
+            coroutineContext.ensureActive()
+            val chapters = readExpanded(uri.toUri())
+            if (chapters.sumOf { it.durationMs } < StandaloneBooks.MIN_BOOK_MS) return@withContext false
+            chapters
+        }
+        StandaloneBooks.areSeparate(files)
     }
 
     /** Чи лишається чинним збережений користувачем tree grant. */
@@ -331,18 +412,36 @@ class AudioImporter(private val context: Context) {
      * Легкий перелік книг у дереві: імена тек і URI файлів, без MediaMetadataRetriever.
      * Для авто-скану «чи зʼявилися нові книги» на полиці.
      */
-    suspend fun listBookCandidates(treeUri: Uri): List<LibraryBookCandidate> = withContext(Dispatchers.IO) {
+    suspend fun listBookCandidates(
+        treeUri: Uri,
+        knownStandalone: Set<String> = emptySet(),
+    ): List<LibraryBookCandidate> = withContext(Dispatchers.IO) {
         access.persist(treeUri)
         val rootId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-            ?: error(context.forAppLocale().getString(R.string.import_folder_failed))
+            ?: throw ImportException(context.forAppLocale().getString(R.string.import_folder_failed))
         val audio = mutableListOf<TreeEntry>()
         val images = mutableListOf<TreeEntry>()
         collectTree(treeUri, rootId, relative = "", depth = 0, audio = audio, images = images)
         if (audio.isEmpty()) return@withContext emptyList()
-        val bookFolders = findBookFolders(audio.map { it.relativePath })
+        // Тека, з якої вже є книги-файли, — збірка книг: кожен новий файл у ній — нова книга,
+        // а не привід вважати всю теку вже доданою.
+        val looseDirs = audio.filter { it.uri.toString() in knownStandalone }.map { parentDir(it.relativePath) }.toSet()
+        val (loose, foldered) = audio.partition { parentDir(it.relativePath) in looseDirs }
+        val bookFolders = findBookFolders(foldered.map { it.relativePath })
         val rootName = documentName(treeUri, rootId)?.substringBeforeLast('.')?.ifBlank { null }
         val unknown = context.forAppLocale().getString(R.string.unknown_author)
-        audio.groupBy { groupKey(it.relativePath, bookFolders) }.mapNotNull { (key, entries) ->
+        val looseCandidates = loose.filterNot { it.uri.toString() in knownStandalone }.mapNotNull { entry ->
+            val folderDocId = resolveFolderDocumentId(treeUri, rootId, parentDir(entry.relativePath)) ?: return@mapNotNull null
+            LibraryBookCandidate(
+                treeUri = treeUri.toString(),
+                folderDocId = folderDocId,
+                title = entry.name.substringBeforeLast('.'),
+                author = unknown,
+                audioUris = listOf(entry.uri.toString()),
+                standalone = true,
+            )
+        }
+        looseCandidates + foldered.groupBy { groupKey(it.relativePath, bookFolders) }.mapNotNull { (key, entries) ->
             val folderDocId = resolveFolderDocumentId(treeUri, rootId, key) ?: return@mapNotNull null
             val (folderAuthor, folderTitle) = parseFolderAuthorAndTitle(key, rootName)
             LibraryBookCandidate(
@@ -356,15 +455,14 @@ class AudioImporter(private val context: Context) {
     }
 
     /**
-     * Повний імпорт однієї підпапки книги всередині вже дозволеного дерева.
+     * Повний імпорт знайденого кандидата: зазвичай одна книга, а для теки з окремими
+     * книгами-файлами — кілька.
      */
-    suspend fun draftFromFolder(
-        treeUri: Uri,
-        folderDocId: String,
-        title: String,
-        author: String,
+    suspend fun draftsFromCandidate(
+        candidate: LibraryBookCandidate,
         onProgress: (ImportProgress) -> Unit = {},
-    ): ImportDraft = withContext(Dispatchers.IO) {
+    ): List<ImportDraft> = withContext(Dispatchers.IO) {
+        val treeUri = candidate.treeUri.toUri()
         val treePersisted = access.persist(treeUri)
         onProgress(ImportProgress(scanning = true))
         val audio = mutableListOf<TreeEntry>()
@@ -372,22 +470,31 @@ class AudioImporter(private val context: Context) {
         val cues = mutableListOf<TreeEntry>()
         val unplayable = mutableListOf<TreeEntry>()
         collectTree(
-            treeUri, folderDocId, relative = "", depth = 0,
+            treeUri, candidate.folderDocId, relative = "", depth = 0,
             audio = audio, images = images, cues = cues, unplayable = unplayable,
         )
-        if (audio.isEmpty()) error(emptyFolderMessage(unplayable.isNotEmpty()))
+        if (candidate.standalone) audio.retainAll { it.uri.toString() in candidate.audioUris }
+        if (audio.isEmpty()) throw ImportException(emptyFolderMessage(unplayable.isNotEmpty()))
         val ordered = audio.sortedWith { a, b -> naturalCompare(a.relativePath, b.relativePath) }
         val copied = java.util.Collections.synchronizedList(mutableListOf<File>())
         val done = java.util.concurrent.atomic.AtomicInteger(0)
         try {
-            val chapters = readChapters(ordered, treePersisted, copied, ordered.size, done, onProgress, cues)
-            val cover = findBestFolderCover(images)
-            toDraft(chapters, cover).copy(
-                title = title,
-                author = author,
-                sourceTreeUri = treeUri.toString(),
-                sourceFolderDocId = folderDocId,
-            )
+            val files = readFiles(ordered, treePersisted, copied, ordered.size, done, onProgress, cues)
+            if (candidate.standalone) {
+                return@withContext listOf(standaloneDraft(ordered.first(), files.flatten(), images))
+            }
+            splitLooseBooks("", ordered.zip(files)).map { group ->
+                if (group.standalone || group.key.isNotEmpty()) {
+                    folderDraft(treeUri, candidate.folderDocId, group, images, setOf(""), rootName = null)
+                } else {
+                    toDraft(group.files.flatMap { it.second }, findBestFolderCover(images)).copy(
+                        title = candidate.title,
+                        author = candidate.author,
+                        sourceTreeUri = candidate.treeUri,
+                        sourceFolderDocId = candidate.folderDocId,
+                    )
+                }
+            }
         } catch (e: Throwable) {
             // Не лише скасування: будь-який збій лишив би скопійовані файли без книги.
             copied.forEach { runCatching { it.delete() } }
@@ -499,11 +606,13 @@ class AudioImporter(private val context: Context) {
     }
 
     /**
+     * Глави кожного файла, у порядку [ordered].
+     *
      * Метадані читаються паралельно: MediaMetadataRetriever на кожен файл — це
      * основний час імпорту, і послідовно він масштабується лінійно з кількістю розділів.
      * Паралелізм обмежений, бо кожен retriever тримає буфери.
      */
-    private suspend fun readChapters(
+    private suspend fun readFiles(
         ordered: List<TreeEntry>,
         treePersisted: Boolean,
         copied: MutableList<File>,
@@ -511,7 +620,7 @@ class AudioImporter(private val context: Context) {
         done: java.util.concurrent.atomic.AtomicInteger,
         onProgress: (ImportProgress) -> Unit,
         cues: List<TreeEntry> = emptyList(),
-    ): List<ImportedChapter> = coroutineScope {
+    ): List<List<ImportedChapter>> = coroutineScope {
         val gate = Semaphore(METADATA_PARALLELISM)
         val grants = access.GrantSnapshot()
         // CUE читаємо один раз на теку, а не на кожен аудіофайл.
@@ -537,7 +646,7 @@ class AudioImporter(private val context: Context) {
                     chapters
                 }
             }
-        }.awaitAll().flatten()
+        }.awaitAll()
     }
 
     private fun findBestFolderCover(images: List<TreeEntry>): String? {
@@ -574,16 +683,22 @@ class AudioImporter(private val context: Context) {
         folderImageUri: String? = null,
         zipCoverBytes: ByteArray? = null,
     ): ImportDraft {
-        require(rawChapters.isNotEmpty()) { context.forAppLocale().getString(R.string.import_audio_failed) }
+        if (rawChapters.isEmpty()) throw ImportException(context.forAppLocale().getString(R.string.import_audio_failed))
         val chapters = orderedByTagsIfNeeded(rawChapters)
         val firstChapter = chapters.first()
+        // Файл із власними главами називаємо за іменем файла, а не першої глави («Chapter 1»).
+        val label = if (firstChapter.endMs > 0L && firstChapter.sourceName.isNotBlank()) {
+            chapterTitleOrNumber(firstChapter.sourceName, null)
+        } else {
+            firstChapter.title
+        }
         val defaultUnknown = context.forAppLocale().getString(R.string.unknown_author)
         var author = chapters.mapNotNull { it.metaAuthor }.firstOrNull { it.isNotBlank() }
         val fromTags = !author.isNullOrBlank()
         var title = firstChapter.metaTitle?.takeIf { !it.isNullOrBlank() }
 
         if (author.isNullOrBlank()) {
-            val (fileAuthor, fileTitle) = parseFolderAuthorAndTitle("", firstChapter.title)
+            val (fileAuthor, fileTitle) = parseFolderAuthorAndTitle("", label)
             // «01 - Розділ перший» — це номер доріжки, а не автор. Те саме
             // правило, що відрізняє теку-диск від теки-книги: голе число до
             // двох цифр іменем бути не може.
@@ -595,7 +710,7 @@ class AudioImporter(private val context: Context) {
             }
         }
         if (title.isNullOrBlank()) {
-            title = firstChapter.title.substringBeforeLast('.')
+            title = label.substringBeforeLast('.')
         }
 
         val safeTitle = title.ifBlank { context.forAppLocale().getString(R.string.new_book_title) }
@@ -645,6 +760,7 @@ class AudioImporter(private val context: Context) {
             retriever.setDataSource(context, uri)
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+            val album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
             val author = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                 ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
             // getEmbeddedPicture() тут свідомо не викликається: обкладинка потрібна
@@ -653,7 +769,8 @@ class AudioImporter(private val context: Context) {
                 title = chapterTitleOrNumber(name, title),
                 uri = uri.toString(),
                 durationMs = duration,
-                metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: title,
+                metaTitle = album ?: title,
+                album = album,
                 metaAuthor = author,
                 sourceName = name,
                 trackNumber = ChapterOrdering.parseNumber(
@@ -705,6 +822,8 @@ class AudioImporter(private val context: Context) {
                 metaAuthor = single.metaAuthor,
                 startMs = mark.startMs,
                 endMs = mark.startMs + duration,
+                sourceName = single.sourceName,
+                album = single.album,
             )
         }
     }

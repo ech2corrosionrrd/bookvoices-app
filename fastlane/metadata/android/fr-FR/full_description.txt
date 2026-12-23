@@ -35,6 +35,6 @@ CONFORT
 
 Confidentialité. Aucune analyse, aucun traceur, aucune inscription. L'app fonctionne hors ligne ; le réseau n'est utilisé que si vous activez vous-même la sauvegarde WebDAV.
 
-Dans cette version, toutes les fonctions Pro sont débloquées gratuitement : saut des silences et des pauses, amplification matérielle du volume (+6 dB), égaliseur vocal avec correction de hauteur, signet automatique au débranchement du casque, liste des personnages par livre et répétition A–B. Sur Google Play, elles sont proposées en achat unique : si l'app vous plaît, c'est une façon de la soutenir.
+Dans cette version, toutes les fonctions Pro sont débloquées gratuitement : saut des silences et des pauses, amplification matérielle du volume (+6 dB), égaliseur vocal avec correction de hauteur, signet automatique au débranchement du casque, liste des personnages par livre, répétition A–B et chapitres automatiques qui découpent un long fichier selon les pauses. Sur Google Play, elles sont proposées en achat unique : si l'app vous plaît, c'est une façon de la soutenir.
 
 BookVoices ne vend ni ne diffuse de livres : il lit ceux que vous possédez déjà.

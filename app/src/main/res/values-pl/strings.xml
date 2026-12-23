@@ -29,7 +29,7 @@
     <string name="resume_section">Kontynuuj słuchanie</string>
     <string name="add_book">Dodaj książkę</string>
     <string name="select_files">Wybierz pliki</string>
-    <string name="folder_chapters">Folder z rozdziałami</string>
+    <string name="folder_chapters">Wybierz folder</string>
     <string name="demo_chapter">Rozdział demonstracyjny</string>
     <string name="rename_dialog_title">Jak podpisać książkę?</string>
     <string name="rename_book">Zmień nazwę</string>
@@ -41,8 +41,13 @@
     <string name="delete">Usuń</string>
     <string name="delete_book_confirm">Usunąć książkę z półki?</string>
     <string name="empty_shelf_title">Półka jest pusta</string>
-    <string name="empty_shelf_subtitle">Dodaj audiobooki z pamięci telefonu lub wypróbuj rozdział demonstracyjny</string>
-    <string name="empty_shelf_tip">Wskazówka: wybierz folder. Folder z plikami audio stanie się jedną książką, a folder z folderami – kilkoma. Nazwij go „Autor - Tytuł”, a autor zostanie uzupełniony automatycznie.</string>
+    <string name="empty_shelf_subtitle">Wybierz folder ze swoimi audiobookami. Pliki zostaną na swoim miejscu.</string>
+    <string name="empty_shelf_tip">Folder z plikami audio stanie się jedną książką, a folder z folderami – kilkoma. Całe książki w osobnych plikach, np. m4b, są dodawane osobno. Nazwij folder „Autor - Tytuł”, a autor zostanie uzupełniony automatycznie.</string>
+    <string name="import_download_hint">Android nie pozwala otworzyć samego folderu Download: wybierz folder w nim albo pojedyncze pliki.</string>
+    <string name="watch_folder_title">Szukać nowych książek w tym folderze?</string>
+    <string name="watch_folder_body">Gdy pojawią się w nim nowe książki, BookVoices zaproponuje dodanie ich na półkę. Możesz to zmienić w ustawieniach.</string>
+    <string name="watch_folder_yes">Szukaj</string>
+    <string name="watch_folder_no">Nie teraz</string>
     <string name="stats_week_title">CZAS W TYM TYGODNIU</string>
     <string name="stats_today_title">DZISIAJ</string>
     <string name="stats_read_title">PRZESŁUCHANO</string>

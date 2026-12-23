@@ -389,7 +389,8 @@ private fun ListenAppRoot(container: AppContainer) {
                                         modifier = Modifier.clearAndSetSemantics {},
                                         maxLines = 1,
                                         autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
-                                            minFontSize = 9.sp,
+                                            // 9.sp обрізало «Lesezeichen» й «Einstellungen» при шрифті 200 %.
+                                            minFontSize = 5.sp,
                                             maxFontSize = MaterialTheme.typography.labelMedium.fontSize,
                                         ),
                                     )
