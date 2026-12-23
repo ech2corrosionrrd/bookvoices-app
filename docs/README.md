@@ -18,9 +18,7 @@
 
 ## Швидкі посилання
 
-- **APK:** [Releases](../../releases) → `bookvoices-*.apk` (або з приватного
-  [bookvoices Releases](https://github.com/ech2corrosionrrd/bookvoices/releases),
-  якщо тут ще немає артефактів)
+- **APK:** [Releases](../../releases) → `bookvoices-<версія>.apk` або `bookvoices-<версія>-foss.apk`
 - **AAB / FOSS APK:** `gradlew.bat :app:bundleRelease '-PreleaseTag=vX.Y.Z'` / `gradlew.bat :app:assembleRelease '-Pfoss=true'`
 - **Privacy (EN, для Play Console):** [privacy-policy-en.md](https://github.com/ech2corrosionrrd/bookvoices-app/blob/main/docs/play-store/privacy-policy-en.md)
 - **Issues:** [GitHub Issues](https://github.com/ech2corrosionrrd/bookvoices-app/issues)

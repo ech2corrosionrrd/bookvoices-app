@@ -44,5 +44,5 @@ Começar ficou mais fácil: escolha uma pasta ou arquivos direto na estante vazi
 ```
 python -X utf8 -c "import re;t=open('docs/play-store/release-notes-1.20.0.md',encoding='utf-8').read();[print(l,len(b.strip())) for l,b in re.findall(r'<([a-zA-Z-]+)>
 (.*?)
-</>',t,re.S)]"
+</\1>',t,re.S)]"
 ```

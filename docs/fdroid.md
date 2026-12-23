@@ -10,16 +10,15 @@
 | Що | Де |
 |---|---|
 | FOSS-варіант збірки | `app/src/foss/`, прапорець `-Pfoss=true`; перевіряється в `scripts/ci-local.ps1` (повний прогін) |
-| Опис для каталогів 7 мовами | `fastlane/metadata/android/<мова>/` — `title.txt`, `short_description.txt`, `full_description.txt`. Тексти — зі сторінки Play 1.17, абзац про Pro переписано під FOSS (функції Pro відкриті, покупка в Play — спосіб підтримати) |
-| «Що нового» | `fastlane/metadata/android/{en-US,uk}/changelogs/<versionCode>.txt`, до 500 символів. Для інших мов каталоги беруть en-US |
+| Опис для каталогів 7 мовами | `fastlane/metadata/android/<мова>/` — `title.txt`, `short_description.txt`, `full_description.txt`. Тексти — зі сторінки Play 1.19, абзац про Pro переписано під FOSS (функції Pro відкриті, покупка в Play — спосіб підтримати) |
+| «Що нового» | `fastlane/metadata/android/<мова>/changelogs/<versionCode>.txt`, 7 мов, до 500 символів |
 | Скріншоти, іконка, банер | Не дублюються в приватному репо: `prepare-public-mirror.ps1` копіює їх у `fastlane/.../images/` з `docs/play-store/` (набір задає `$ScreenshotSet`) |
 | APK у релізах дзеркала | `scripts/publish-mirror-release.ps1` збирає й підписує локально `bookvoices-X.Y.Z.apk` і `bookvoices-X.Y.Z-foss.apk` і створює реліз; `scripts/public-mirror/release.yml` лише перевіряє збірку тега на Linux |
 
-## Стан на 13 листопада 2026
+## Стан на 24 грудня 2026
 
-- Останній реліз у дзеркалі — **v1.12.0** (6 вересня 2026), останній push — 16 жовтня 2026.
-  Подавати заявку можна лише після того, як у дзеркалі з'явиться реліз із `-foss.apk`
-  (перший такий — 1.18.0).
+- У дзеркалі є релізи з підписаними `-foss.apk`: v1.18.0, v1.19.0 і **v1.20.0** (23 грудня 2026).
+  Технічно подавати можна; IzzyOnDroid відпадає через правила щодо ШІ, F-Droid — див. нижче.
 - **Підпис — локально, без секретів у дзеркалі (рішення 13 листопада 2026).** Ключ підпису —
   він же ключ підписання застосунку в Google Play, тож у CI публічного репозиторію зі
   сторонніми Actions йому не місце. Підписані APK викладає
@@ -36,13 +35,13 @@
 - Реліз дзеркала `v1.12.0` не видаляти: його відео (`bookvoices-foreground-service.mp4`)
   вказано в Play Console у декларації сервісу переднього плану.
 
-## Порядок випуску 1.18.0 поза Play
+## Порядок випуску поза Play
 
 1. Повний `scripts/ci-local.ps1` зелений (там уже є FOSS-крок).
-2. За командою власника: тег `v1.18.0` у приватному репо, `prepare-public-mirror.ps1`,
+2. За командою власника: тег `vX.Y.Z` у приватному репо, `prepare-public-mirror.ps1`,
    коміт і push дзеркала (без тега).
-3. `.\scripts\publish-mirror-release.ps1 -Tag v1.18.0 -Publish` — реліз із підписаними
-   `bookvoices-1.18.0.apk` і `bookvoices-1.18.0-foss.apk` (тег у дзеркалі створюється разом із релізом).
+3. `.\scripts\publish-mirror-release.ps1 -Tag vX.Y.Z -Publish` — реліз із підписаними
+   `bookvoices-X.Y.Z.apk` і `bookvoices-X.Y.Z-foss.apk` (тег у дзеркалі створюється разом із релізом).
 4. ~~**IzzyOnDroid:**~~ **не подаємо** — IzzyOnDroid відхиляє застосунки, створені повністю чи частково генеративним ШІ (див. [`izzyondroid-request.md`](izzyondroid-request.md)). Колишній план: issue на **Codeberg** <https://codeberg.org/IzzyOnDroid/repodata/issues>
    за шаблоном AppRequest (трекер на GitLab заархівовано). Готовий текст, передумови й
    розкриття допомоги ШІ (обов'язкове в шаблоні) — [`izzyondroid-request.md`](izzyondroid-request.md).
@@ -65,20 +64,20 @@ RepoType: git
 Repo: https://github.com/ech2corrosionrrd/bookvoices-app.git
 
 Builds:
-  - versionName: 1.18.0
-    versionCode: 11800
-    commit: v1.18.0
+  - versionName: 1.20.0
+    versionCode: 12000
+    commit: v1.20.0
     subdir: app
     gradle:
       - yes
     gradleprops:
       - foss=true
-      - releaseTag=v1.18.0
+      - releaseTag=v1.20.0
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+$
-CurrentVersion: 1.18.0
-CurrentVersionCode: 11800
+CurrentVersion: 1.20.0
+CurrentVersionCode: 12000
 ```
 
 Що врахувати для F-Droid:

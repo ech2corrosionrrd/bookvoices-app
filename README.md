@@ -8,20 +8,18 @@
 |---|---|
 | Модуль | `app/` (`app.bookvoices`) |
 | Мін. Android | 8.0 (API 26) |
-| Останній реліз | **v1.17.0** (поточний стан і робота після тега — див. `ROADMAP.md` і `CHANGELOG.md`) |
+| Останній реліз | [Releases](../../releases/latest); поточний стан і робота після тега — `ROADMAP.md` і `CHANGELOG.md` |
 | Модель | Freemium + Lifetime Pro ($4.99) |
 
 Це публічне дзеркало **лише локального** застосунку. Розробка ведеться в
 приватному репозиторії; сюди потрапляють зрізи, готові до відкритого коду.
-Підписані APK також можуть зʼявлятися в
-[Releases приватного bookvoices](https://github.com/ech2corrosionrrd/bookvoices/releases)
-(доступ лише для власників), доки релізи не дублюють сюди.
+Підписані APK — у [Releases](../../releases).
 
 ---
 
 ## Можливості (коротко)
 
-- Імпорт файлів і папок (SAF), вкладені диски, обкладинки з теки
+- Імпорт файлів і папок (SAF), вкладені диски, кілька m4b/mp3-книг в одній теці, обкладинки з теки
 - Полиця: пошук, мітки, серії, пін, список/сітка, лічильник книг, групи за
   автором і циклом, кнопка «вгору» — розрахована на сотні книг
 - Зниклі файли видно точно: бейдж каже «3 з 20» чи «20 з 20», а не просто «щось не так»
@@ -44,7 +42,7 @@
 
 ### Додати книги
 
-«+» на полиці → файли / папка / демо. Файли **не копіюються** в застосунок
+«Додати книгу» на полиці → папка / файли / демо. Файли **не копіюються** в застосунок
 (крім «Поділитися» з іншого додатка).
 
 ### Бекап прогресу
@@ -59,9 +57,9 @@ JDK 17, `ANDROID_HOME`. Деталі — [`BUILD.md`](BUILD.md).
 
 ```bat
 gradlew.bat :app:assembleDebug
-gradlew.bat :app:assembleRelease -PreleaseTag=v1.17.0
-gradlew.bat :app:assembleRelease -Pfoss=true -PreleaseTag=v1.17.0
-gradlew.bat :app:bundleRelease -PreleaseTag=v1.17.0
+gradlew.bat :app:assembleRelease -PreleaseTag=vX.Y.Z
+gradlew.bat :app:assembleRelease -Pfoss=true -PreleaseTag=vX.Y.Z
+gradlew.bat :app:bundleRelease -PreleaseTag=vX.Y.Z
 gradlew.bat testDebugUnitTest lintDebug
 ```
 

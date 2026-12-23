@@ -41,15 +41,9 @@ gradlew.bat :app:bundleRelease -PreleaseTag=vX.Y.Z
 
 ### GitHub Release
 
-Тег `vX.Y.Z` → Actions збирає й (за наявності секретів) підписує
-`bookvoices-X.Y.Z.apk`. Секрети репозиторію:
-
-| Секрет | Призначення |
-|---|---|
-| `KEYSTORE_BASE64` | `.jks` у base64 |
-| `KEYSTORE_PASSWORD` | пароль сховища |
-| `KEY_ALIAS` | alias ключа |
-| `KEY_PASSWORD` | пароль ключа |
+Тег `vX.Y.Z` → Actions лише перевіряє, що обидва варіанти збираються на чистому Linux.
+Підписані `bookvoices-X.Y.Z.apk` і `bookvoices-X.Y.Z-foss.apk` збирає й викладає власник локально:
+ключа підпису в секретах репозиторію немає.
 
 ### Play Console
 
